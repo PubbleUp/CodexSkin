@@ -426,6 +426,49 @@ b {
 .tools select:first-child {
   flex: 1;
 }
+/* Keep the toolbar and preview outside the scrolling list, even when the toolbar wraps. */
+main.editor-page {
+  height: 100vh;
+  padding-bottom: 22px;
+  display: flex;
+  flex-direction: column;
+}
+.editor-page > header,
+.editor-page > .tools {
+  flex: none;
+}
+.editor-page .editing {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.editor-page .editing > div:first-child {
+  position: static;
+  max-height: 100%;
+  overflow-y: auto;
+}
+.editor-page .form {
+  min-width: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.editor-page .tabs {
+  flex: none;
+  margin-bottom: 8px;
+}
+.editor-fields {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -16px;
+  padding: 0 16px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.editor-fields h4:first-child {
+  margin-top: 12px;
+}
 .editing {
   display: grid;
   grid-template-columns: 1fr minmax(315px, 44%);

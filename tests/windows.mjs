@@ -87,6 +87,17 @@ try {
       assert.equal(record.resetCheck.restored.助手回复背景透明度, 44);
       assert.equal(record.resetCheck.restored.我的消息背景透明度, 44);
       assert.equal(record.resetCheck.persisted, 63);
+      const [initial, scrolled, saved, applied] = record.editorCheck;
+      assert(scrolled.scroll > 0);
+      for (const state of [scrolled, saved, applied]) {
+        assert.deepEqual(state.top, initial.top);
+        assert.equal(state.tab, "分区");
+        assert.equal(state.scroll, scrolled.scroll);
+        assert(state.mounted);
+      }
+      assert(saved.done && applied.done);
+      assert.equal(saved.notice, "已保存到我的主题");
+      assert.equal(applied.notice, "已保存并应用");
       assert.deepEqual(record.resetCheck.undone, record.areaAlpha);
       assert.equal(record.areaAlpha.弹出菜单选中透明度, 100);
     }

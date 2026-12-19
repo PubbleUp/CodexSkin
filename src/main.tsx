@@ -399,6 +399,7 @@ function App() {
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
   const version = useRef(0);
+  const [saving, setSaving] = use(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const [beforeReset, setBeforeReset] = use<Dict>();
   async function reload() {
@@ -462,6 +463,7 @@ function App() {
           await api("save", { id, config });
         }
         let resetCheck;
+        let editorCheck: Dict[] | undefined;
         if (previous) {
           const findButton = (text: string) =>
             Array.from(document.querySelectorAll("button")).find(
@@ -478,10 +480,37 @@ function App() {
             persisted: stored.transparency.replyBg,
             undone: sliders(),
           };
+          const fields = document.querySelector<HTMLElement>(".editor-fields")!;
+          const measure = () => ({
+            scroll: fields.scrollTop,
+            tab: document.querySelector(".tabs .selected")?.textContent,
+            top: ["header", ".tools", ".preview", ".tabs"].map(
+              (selector) =>
+                document.querySelector(selector)!.getBoundingClientRect().top,
+            ),
+            mounted: fields.isConnected,
+          });
+          editorCheck = [measure()];
+          fields.scrollTop = fields.scrollHeight;
+          editorCheck.push(measure());
+          for (const label of ["保存", "保存并应用"]) {
+            const button = findButton(label);
+            button.click();
+            await new Promise((r) => setTimeout(r, 100));
+            for (let n = 0; n < 100 && button.disabled; n++)
+              await new Promise((r) => setTimeout(r, 50));
+            editorCheck.push({
+              ...measure(),
+              done: !button.disabled && button.isConnected,
+              notice: document.querySelector(".toast")?.textContent,
+            });
+          }
+          await api("prefs", { enabled: false });
         }
         const original = await api("load", { id: "mist-day" });
         await api("ready", {
           resetCheck,
+          editorCheck,
           baseAlpha,
           areaAlpha,
           originalAlpha: original.transparency ?? {},
@@ -664,17 +693,29 @@ function App() {
     }
   }
   async function persist(copy = false, activate = false, t = draft) {
-    const id = await api("save", {
-      id: t.id,
-      config: t,
-      copy,
-      path: t === draft ? path : "",
-    });
-    tick((r) => r + 1);
-    await reload();
-    if (activate) await apply(id);
-    if (t === draft) await openEditor(id, page);
-    toast("已保存到我的主题");
+    if (saving) return;
+    const request = version.current;
+    setSaving(true);
+    try {
+      const id = await api("save", {
+        id: t.id,
+        config: t,
+        copy,
+        path: t === draft ? path : "",
+      });
+      tick((r) => r + 1);
+      await reload();
+      // Keep the live form mounted, including edits made while the save was in flight.
+      if (t === draft && request === version.current) {
+        edit((current) => (current.id === t.id ? { ...current, id } : current));
+        file((current) => (current === path ? "" : current));
+        setBeforeReset(undefined);
+      }
+      if (activate) await apply(id);
+      toast(activate ? "已保存并应用" : "已保存到我的主题");
+    } finally {
+      setSaving(false);
+    }
   }
   async function importFile(plus = false) {
     const f = await open(
@@ -867,7 +908,7 @@ function App() {
           <small>Codex Skin　1.0.0</small>
         </div>
       </nav>
-      <main>
+      <main className={page === 2 ? "editor-page" : undefined}>
         <header>
           <h1>{pages[page]}</h1>
           {page === 0 ? (
@@ -1065,12 +1106,16 @@ function App() {
                   恢复默认
                 </button>
               )}
-              <button onClick={() => persist()}>
+              <button disabled={saving} onClick={() => persist()}>
                 {themes.find((t) => t.id === draft.id)?.builtin
                   ? "另存副本"
                   : "保存"}
               </button>
-              <button className="primary" onClick={() => persist(false, true)}>
+              <button
+                disabled={saving}
+                className="primary"
+                onClick={() => persist(false, true)}
+              >
                 保存并应用
               </button>
             </div>
@@ -1108,192 +1153,194 @@ function App() {
                         </button>
                       ))}
                     </div>
-                    {tab === 0 && (
-                      <>
-                        <Row title="外观">
-                          <select
-                            value={draft.appearance || "auto"}
-                            onChange={(e) =>
-                              edit({ ...draft, appearance: e.target.value })
-                            }
-                          >
-                            <option value="auto">跟随系统</option>
-                            <option value="light">浅色</option>
-                            <option value="dark">深色</option>
-                          </select>
-                        </Row>
-                        {Object.keys(names).map((k) => (
-                          <Swatch
-                            key={k}
-                            label={names[k]}
-                            alpha={
-                              ["background", "panel", "panelAlt"].includes(k)
-                                ? alphaControl(k, names[k])
-                                : undefined
-                            }
-                            value={draft.colors?.[k] || draft.palette?.[k]}
-                            fallback={colors[k]}
-                            set={(v) =>
-                              edit({
-                                ...draft,
-                                colors: {
-                                  ...colors,
-                                  [k]: v || sample[k] || defaults(isDark)[k],
-                                },
-                              })
-                            }
-                          />
-                        ))}
-                      </>
-                    )}
-                    {tab === 1 &&
-                      Object.keys(zones).map((k) => (
-                        <div key={k}>
-                          <h4>{zones[k]}</h4>
-                          {Object.entries({
-                            Bg: "背景",
-                            Text: "文字",
-                            Border: "边框",
-                            ...(["sidebar", "nav", "menu"].includes(k)
-                              ? { HoverBg: "悬停", SelectedBg: "选中" }
-                              : {}),
-                          }).map(([key, label]) => (
+                    <div className="editor-fields" key={tab}>
+                      {tab === 0 && (
+                        <>
+                          <Row title="外观">
+                            <select
+                              value={draft.appearance || "auto"}
+                              onChange={(e) =>
+                                edit({ ...draft, appearance: e.target.value })
+                              }
+                            >
+                              <option value="auto">跟随系统</option>
+                              <option value="light">浅色</option>
+                              <option value="dark">深色</option>
+                            </select>
+                          </Row>
+                          {Object.keys(names).map((k) => (
                             <Swatch
-                              key={key}
-                              label={label}
-                              value={area[k + key]}
+                              key={k}
+                              label={names[k]}
                               alpha={
-                                key.endsWith("Bg")
-                                  ? alphaControl(k + key, zones[k] + label)
+                                ["background", "panel", "panelAlt"].includes(k)
+                                  ? alphaControl(k, names[k])
                                   : undefined
                               }
-                              fallback={
-                                key === "Text"
-                                  ? colors.text
-                                  : key === "Border"
-                                    ? colors.line
-                                    : key === "Bg"
-                                      ? k === "reply"
-                                        ? colors.background
-                                        : k === "code"
-                                          ? colors.panelAlt
-                                          : colors.panel
-                                      : colorHex(
-                                          `color-mix(in srgb,${colors.accent} ${key === "HoverBg" ? 9 : 12}%,${colors.panel})`,
-                                        )
-                              }
+                              value={draft.colors?.[k] || draft.palette?.[k]}
+                              fallback={colors[k]}
                               set={(v) =>
                                 edit({
                                   ...draft,
-                                  areas: { ...area, [k + key]: v },
+                                  colors: {
+                                    ...colors,
+                                    [k]: v || sample[k] || defaults(isDark)[k],
+                                  },
                                 })
                               }
                             />
                           ))}
-                        </div>
-                      ))}
-                    {tab === 2 &&
-                      Object.keys(labels).map((k) => (
-                        <label className="field" key={k}>
-                          {labels[k]}
-                          <input
-                            value={draft[k] || ""}
-                            onChange={(e) =>
-                              edit({ ...draft, [k]: e.target.value })
-                            }
-                          />
-                        </label>
-                      ))}
-                    {tab === 3 && (
-                      <>
-                        <h4>输入框旁照片</h4>
-                        <input
-                          ref={photoInput}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (!f) return;
-                            if (f.size > 180000)
-                              return toast("照片需小于 180 KB");
-                            const r = new FileReader();
-                            r.onload = () =>
-                              edit({
-                                ...draft,
-                                companion: {
-                                  ...photo,
-                                  dataUrl: r.result,
-                                  enabled: true,
-                                },
-                              });
-                            r.readAsDataURL(f);
-                          }}
-                        />
-                        {photo.dataUrl && (
-                          <>
-                            <img className="photo" src={photo.dataUrl} />
-                            <Row title="显示">
-                              <Toggle
-                                on={photo.enabled !== false}
-                                set={(enabled) =>
+                        </>
+                      )}
+                      {tab === 1 &&
+                        Object.keys(zones).map((k) => (
+                          <div key={k}>
+                            <h4>{zones[k]}</h4>
+                            {Object.entries({
+                              Bg: "背景",
+                              Text: "文字",
+                              Border: "边框",
+                              ...(["sidebar", "nav", "menu"].includes(k)
+                                ? { HoverBg: "悬停", SelectedBg: "选中" }
+                                : {}),
+                            }).map(([key, label]) => (
+                              <Swatch
+                                key={key}
+                                label={label}
+                                value={area[k + key]}
+                                alpha={
+                                  key.endsWith("Bg")
+                                    ? alphaControl(k + key, zones[k] + label)
+                                    : undefined
+                                }
+                                fallback={
+                                  key === "Text"
+                                    ? colors.text
+                                    : key === "Border"
+                                      ? colors.line
+                                      : key === "Bg"
+                                        ? k === "reply"
+                                          ? colors.background
+                                          : k === "code"
+                                            ? colors.panelAlt
+                                            : colors.panel
+                                        : colorHex(
+                                            `color-mix(in srgb,${colors.accent} ${key === "HoverBg" ? 9 : 12}%,${colors.panel})`,
+                                          )
+                                }
+                                set={(v) =>
                                   edit({
                                     ...draft,
-                                    companion: { ...photo, enabled },
+                                    areas: { ...area, [k + key]: v },
                                   })
                                 }
                               />
-                            </Row>
-                            <Row title="位置">
-                              <select
-                                value={photo.side || "auto"}
-                                onChange={(e) =>
-                                  edit({
-                                    ...draft,
-                                    companion: {
-                                      ...photo,
-                                      side: e.target.value,
-                                    },
-                                  })
-                                }
-                              >
-                                {["auto", "left", "right"].map((k, i) => (
-                                  <option key={k} value={k}>
-                                    {["自动", "左侧", "右侧"][i]}
-                                  </option>
-                                ))}
-                              </select>
-                            </Row>
-                            {["width", "offsetX", "offsetY"].map((k, i) => (
-                              <Row
-                                key={k}
-                                title={["宽度", "水平偏移", "垂直偏移"][i]}
-                              >
-                                <input
-                                  type="number"
-                                  value={photo[k] ?? [96, 0, 4][i]}
+                            ))}
+                          </div>
+                        ))}
+                      {tab === 2 &&
+                        Object.keys(labels).map((k) => (
+                          <label className="field" key={k}>
+                            {labels[k]}
+                            <input
+                              value={draft[k] || ""}
+                              onChange={(e) =>
+                                edit({ ...draft, [k]: e.target.value })
+                              }
+                            />
+                          </label>
+                        ))}
+                      {tab === 3 && (
+                        <>
+                          <h4>输入框旁照片</h4>
+                          <input
+                            ref={photoInput}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              if (f.size > 180000)
+                                return toast("照片需小于 180 KB");
+                              const r = new FileReader();
+                              r.onload = () =>
+                                edit({
+                                  ...draft,
+                                  companion: {
+                                    ...photo,
+                                    dataUrl: r.result,
+                                    enabled: true,
+                                  },
+                                });
+                              r.readAsDataURL(f);
+                            }}
+                          />
+                          {photo.dataUrl && (
+                            <>
+                              <img className="photo" src={photo.dataUrl} />
+                              <Row title="显示">
+                                <Toggle
+                                  on={photo.enabled !== false}
+                                  set={(enabled) =>
+                                    edit({
+                                      ...draft,
+                                      companion: { ...photo, enabled },
+                                    })
+                                  }
+                                />
+                              </Row>
+                              <Row title="位置">
+                                <select
+                                  value={photo.side || "auto"}
                                   onChange={(e) =>
                                     edit({
                                       ...draft,
                                       companion: {
                                         ...photo,
-                                        [k]: +e.target.value,
+                                        side: e.target.value,
                                       },
                                     })
                                   }
-                                />
+                                >
+                                  {["auto", "left", "right"].map((k, i) => (
+                                    <option key={k} value={k}>
+                                      {["自动", "左侧", "右侧"][i]}
+                                    </option>
+                                  ))}
+                                </select>
                               </Row>
-                            ))}
-                            <button
-                              onClick={() =>
-                                edit({ ...draft, companion: undefined })
-                              }
-                            >
-                              移除照片
-                            </button>
-                          </>
-                        )}
-                      </>
-                    )}
+                              {["width", "offsetX", "offsetY"].map((k, i) => (
+                                <Row
+                                  key={k}
+                                  title={["宽度", "水平偏移", "垂直偏移"][i]}
+                                >
+                                  <input
+                                    type="number"
+                                    value={photo[k] ?? [96, 0, 4][i]}
+                                    onChange={(e) =>
+                                      edit({
+                                        ...draft,
+                                        companion: {
+                                          ...photo,
+                                          [k]: +e.target.value,
+                                        },
+                                      })
+                                    }
+                                  />
+                                </Row>
+                              ))}
+                              <button
+                                onClick={() =>
+                                  edit({ ...draft, companion: undefined })
+                                }
+                              >
+                                移除照片
+                              </button>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </>
                 ) : (
                   <>
