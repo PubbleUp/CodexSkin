@@ -45,11 +45,16 @@ jobs:
           version=$(node -p "require('./package.json').version")
           mkdir -p dist-release
           cp "${image[0]}" "dist-release/CodexSkin-$version-macos-$LABEL.dmg"
-          shasum -a 256 dist-release/*.dmg
+          app=("$bundle"/macos/*.app)
+          test "${#app[@]}" -eq 1
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app[0]}/Contents/Info.plist")
+          test "$(lipo -archs "${app[0]}/Contents/MacOS/$executable")" = "$CPU"
+          COPYFILE_DISABLE=1 tar -czf "dist-release/CodexSkin-$version-macos-$LABEL.app.tar.gz" -C "$bundle/macos" "$(basename "${app[0]}")"
+          shasum -a 256 dist-release/*
       - uses: actions/upload-artifact@v4
         with:
           name: CodexSkin-${{ matrix.target }}
-          path: dist-release/*.dmg
+          path: dist-release/*
           if-no-files-found: error
       - name: Keep DMG for diagnostics
         uses: actions/upload-artifact@v4

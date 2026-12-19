@@ -36,7 +36,7 @@
     window[DISABLED_KEY] = true;
     return;
   }
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const STYLE_REVISION = themeConfig.revision;
   const PAYLOAD_REVISION = themeConfig.revision;
   const THEME = themeConfig && typeof themeConfig === "object" ? themeConfig : {};

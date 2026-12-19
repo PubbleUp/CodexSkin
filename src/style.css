@@ -1006,3 +1006,43 @@ h4 {
     gap: 8px 3px;
   }
 }
+
+.update-panel {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.update-state {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 16px;
+  background: var(--nav);
+  border-radius: 12px;
+  margin-top: 14px;
+}
+.update-state .actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  flex-wrap: wrap;
+}
+.update-state small {
+  display: block;
+  max-width: 320px;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+.update-state progress {
+  display: block;
+  width: 210px;
+  height: 6px;
+  accent-color: var(--green);
+  margin-top: 10px;
+}
+.update-state button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}

@@ -79,7 +79,8 @@ struct Prefs {
     silent: bool,
     executable: String,
     appearance: String,
-    updates: String,
+    #[serde(rename = "autoUpdate")]
+    auto_update: bool,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -94,7 +95,7 @@ impl Default for Prefs {
             silent: true,
             executable: String::new(),
             appearance: "auto".into(),
-            updates: String::new(),
+            auto_update: true,
         }
     }
 }
@@ -445,16 +446,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             return Ok(json!(item.id));
         }
         "release" => {
-            let repo = pref.updates.trim();
-            ensure!(
-                repo.split('/').count() == 2
-                    && repo.split('/').all(|s| !s.is_empty()
-                        && !s.starts_with('.')
-                        && s.bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))),
-                "版本源无效"
-            );
-            let url = format!("https://github.com/{repo}/releases/latest");
+            let url = "https://github.com/PubbleUp/CodexSkin/releases/latest";
             #[cfg(windows)]
             std::process::Command::new("explorer.exe")
                 .arg(url)
@@ -476,38 +468,6 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         "launch" if !state.isolated => {
             launch(&pref)?;
             return Ok(json!(true));
-        }
-        "update" => {
-            let repo = pref.updates.trim();
-            ensure!(
-                repo.split('/').count() == 2
-                    && repo.split('/').all(|s| !s.is_empty()
-                        && !s.starts_with('.')
-                        && s.bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"_- .".contains(&c))),
-                "请先设置 GitHub 仓库，格式为 owner/repo"
-            );
-            let r = reqwest::Client::builder()
-                .user_agent("CodexSkin")
-                .timeout(Duration::from_secs(15))
-                .build()?
-                .get(format!(
-                    "https://api.github.com/repos/{repo}/releases/latest"
-                ))
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<Value>()
-                .await?;
-            let version = semver::Version::parse(
-                r["tag_name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim_start_matches('v'),
-            )?;
-            return Ok(
-                json!({"version":version.to_string(),"newer":version>semver::Version::parse(env!("CARGO_PKG_VERSION"))?,"url":format!("https://github.com/{repo}/releases/latest")}),
-            );
         }
         "smoke" if state.isolated => {
             ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
@@ -659,6 +619,7 @@ async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
     bail!("从托盘重新打开失败")
 }
 
+mod updater;
 fn main() {
     let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
@@ -669,7 +630,7 @@ fn main() {
             }
         }));
     }
-    builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build()).invoke_handler(tauri::generate_handler![api]).setup(move|app|{
+    builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updater::Pending::default()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build()).invoke_handler(tauri::generate_handler![api,updater::check_update,updater::install_update]).setup(move|app|{
  let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
