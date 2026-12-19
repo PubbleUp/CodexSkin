@@ -339,7 +339,7 @@ function App() {
           themes: saved.themes.length,
           prefs: saved.prefs,
         });
-        await api("quit");
+        await api("smoke_exit");
       }
     });
     return () => {
@@ -1283,14 +1283,14 @@ function App() {
                 set={(minimize) => settings({ minimize })}
               />
             </Row>
-            <Row title="关闭窗口后后台运行">
-              <Toggle
-                on={p.background}
-                set={(background) => settings({ background })}
-              />
+            <Row
+              title="关闭窗口后常驻"
+              desc="关闭窗口后皮肤继续生效。请从 Windows 系统托盘或 macOS 右上角菜单栏打开 Codex Skin，选择「恢复外观并退出」结束程序。"
+            >
+              <span>始终开启</span>
             </Row>
             <Row title="配置与主题库" desc={m.dir}>
-              <button onClick={() => api("quit")}>恢复并退出</button>
+              {null}
             </Row>
           </div>
         )}

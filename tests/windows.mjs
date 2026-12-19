@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, existsSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -10,6 +11,11 @@ console.log("Test:", dir);
 const server = createServer((c) => c.destroy());
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const target = server.address().port;
+// Simulate upgrading from a version that could exit on window close.
+writeFileSync(
+  join(dir, "settings.json"),
+  JSON.stringify({ background: false }),
+);
 try {
   for (let i = 0; i < 2; i++) {
     const marker = join(dir, "ready.json");
@@ -31,6 +37,8 @@ try {
     const record = JSON.parse(readFileSync(marker, "utf8"));
     console.log(record);
     assert.equal(record.previous, Boolean(i));
+    assert.equal("background" in record.prefs, false);
+    console.log("Window close, tray registration and reopen passed");
     assert.equal(record.prefs.enabled, !i);
     assert.equal(record.themes, 3);
     assert.equal(record.swatches.length, 10);
