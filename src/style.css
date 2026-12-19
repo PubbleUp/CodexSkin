@@ -187,6 +187,9 @@ main {
   padding: 30px clamp(28px, 4vw, 64px) 56px;
   max-width: 1450px;
 }
+main.catalog-page {
+  max-width: none;
+}
 header,
 .heading,
 .row,

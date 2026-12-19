@@ -908,7 +908,15 @@ function App() {
           <small>Codex Skin　1.0.0</small>
         </div>
       </nav>
-      <main className={page === 2 ? "editor-page" : undefined}>
+      <main
+        className={
+          page === 2
+            ? "editor-page"
+            : page === 3 || page === 4
+              ? "catalog-page"
+              : undefined
+        }
+      >
         <header>
           <h1>{pages[page]}</h1>
           {page === 0 ? (
@@ -1551,12 +1559,6 @@ function App() {
               desc="开机自启动时仅在托盘常驻，不打开主界面。手动启动仍会显示主界面。"
             >
               <Toggle on={p.silent} set={(silent) => settings({ silent })} />
-            </Row>
-            <Row title="最小化到托盘">
-              <Toggle
-                on={p.minimize}
-                set={(minimize) => settings({ minimize })}
-              />
             </Row>
             <Row
               title="关闭窗口后常驻"
