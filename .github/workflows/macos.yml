@@ -39,12 +39,11 @@ jobs:
           image=("$bundle"/dmg/*.dmg)
           test "${#image[@]}" -eq 1
           hdiutil verify "${image[0]}"
-          mount_dir=$(mktemp -d)
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${image[0]}" </dev/null
-          trap 'hdiutil detach "$mount_dir"' EXIT
-          bin="$mount_dir/Codex Skin.app/Contents/MacOS/codex-skin"
+          app="$bundle/macos/Codex Skin.app/Contents"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          bin="$app/MacOS/$exe"
           test -x "$bin"
-          lipo -verify_arch "$CPU" "$bin"
+          test "$(lipo -archs "$bin")" = "$CPU"
           version=$(node -p "require('./package.json').version")
           mkdir -p dist-release
           cp "${image[0]}" "dist-release/CodexSkin-$version-macos-$LABEL.dmg"
