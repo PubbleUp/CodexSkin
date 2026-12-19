@@ -327,6 +327,7 @@ b {
   background: #258565;
 }
 .toggle i {
+  top: 3px;
   width: 15px;
   height: 15px;
   background: white;
@@ -464,7 +465,7 @@ b {
 }
 .preview section {
   display: flex;
-  height: 275px;
+  min-height: 275px;
 }
 .preview aside {
   width: 28%;
@@ -480,6 +481,8 @@ b {
   font-size: 11px;
 }
 .preview article {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 24px 12px 10px;
   flex: 1;
   display: flex;
@@ -626,4 +629,75 @@ h4 {
   nav button {
     height: 36px;
   }
+}
+
+.alpha-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 7px;
+  padding: 1px 0 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.alpha-row input[type="range"] {
+  width: 100%;
+  min-width: 55px;
+  flex: 1;
+  padding: 0;
+  cursor: pointer;
+  height: 15px;
+  accent-color: var(--green);
+}
+.alpha-row output {
+  min-width: 36px;
+  text-align: right;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.alpha-row button {
+  padding: 3px;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.alpha-row button:disabled {
+  visibility: hidden;
+}
+.form .swatch {
+  flex-wrap: nowrap;
+}
+.form .swatch input[type="color"] {
+  cursor: pointer;
+}
+.form .swatch input:nth-child(3) {
+  width: clamp(90px, 9vw, 118px);
+}
+.preview article .demo-reply {
+  margin: 12px 0;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid;
+}
+.preview article .demo-reply p {
+  background: none;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+}
+.demo-reply .demo-tools {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+.demo-tools svg {
+  width: 12px;
+  height: 12px;
+}
+.preview article .demo-code {
+  font: 10px monospace;
+  margin: 7px 0 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  white-space: pre-wrap;
 }

@@ -378,9 +378,13 @@
       && Number.isFinite(THEME.userTransparency)
       && THEME.userTransparency >= 0 && THEME.userTransparency <= 100
       ? (100 - THEME.userTransparency) / 100 : null;
-    const panelAlpha = userAlpha ?? explicitAlpha("panel") ?? 0.70;
-    const backgroundAlpha = userAlpha ?? explicitAlpha("background") ?? panelAlpha;
-    const panelAltAlpha = userAlpha ?? explicitAlpha("panelAlt") ?? panelAlpha;
+    const localAlpha = key => {
+      const percent = THEME.transparency?.[key];
+      return Number.isFinite(percent) ? 1 - clamp(percent,0,100)/100 : null;
+    };
+    const panelAlpha = localAlpha("panel") ?? userAlpha ?? explicitAlpha("panel") ?? 0.70;
+    const backgroundAlpha = localAlpha("background") ?? userAlpha ?? explicitAlpha("background") ?? panelAlpha;
+    const panelAltAlpha = localAlpha("panelAlt") ?? userAlpha ?? explicitAlpha("panelAlt") ?? panelAlpha;
     if (userAlpha !== null) setStyleProperty(root, "--cskin-ds-user-surface-alpha", String(userAlpha));
     else root.style.removeProperty("--cskin-ds-user-surface-alpha");
     const uploadAlphas = {

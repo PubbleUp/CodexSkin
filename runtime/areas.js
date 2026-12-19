@@ -1,22 +1,40 @@
+  // Paint one surface per bubble. The user anchor itself may span the conversation column.
+  const userBubble='[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]';
+  const userAnchor='[data-local-conversation-user-anchor]';
+  const userBody='[data-user-message-bubble]';
+  const assistantBubble='[data-local-conversation-final-assistant]';
+  const assistantRole='[data-message-author-role="assistant"]';
+  const agentMessage='[data-content-type="agentMessage"]';
+  const replyBody='[data-markdown-text-style="assistant-message"]';
+  const promptSurface=`${userAnchor} ${userBubble}, ${userBody}:not(${userBubble} *):not(:has(${userBubble})), [data-message-author-role="user"]:not(:has(${userBody},${userBubble})):not(${userBody} *,${userBubble} *), ${userAnchor}:not(:has(${userBody},${userBubble},[data-message-author-role="user"]))`;
+  const replySurface=`${assistantBubble}, ${assistantRole}:not(${assistantBubble} *):not(:has(${assistantBubble})), ${agentMessage}:not(${assistantBubble} *,${assistantRole} *):not(:has(${assistantBubble},${assistantRole})), ${replyBody}:not(${assistantBubble} *,${assistantRole} *,${agentMessage} *)`;
   const codexPlusSkinAreas = [
     ["nav", "顶部导航栏", '[class~="group/application-menu-top-bar"], [class*="ApplicationMenuTopBar"], [data-app-shell-titlebar], .app-header-tint'],
     ["sidebar", "左侧菜单栏", 'aside.app-shell-left-panel, [data-app-shell-left-panel], nav[data-app-navigation-rail]'],
-    ["prompt", "我的 Prompt", '[data-user-message-bubble], [data-message-author-role="user"]'],
-    ["reply", "AI 回复", '[data-markdown-text-style="assistant-message"], [data-message-author-role="assistant"], [data-content-type="agentMessage"] [class*="MarkdownRoot"]'],
+    ["prompt", "我的消息", promptSurface],
+    ["reply", "助手回复", replySurface],
     ["composer", "输入框", '.composer-surface-chrome, [class*="_ComposerLayoutRoot_"], [data-composer-surface-variant][data-composer-radius-variant]'],
   ];
   const codexPlusSkinAreaColor = (value) => typeof value === "string" && /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/i.test(value) ? value : "";
-  function codexPlusSkinAreaCss(colors) {
+  function areaBackground(colors,transparency,key,defaultColor){
+    const color=codexPlusSkinAreaColor(colors[key]);
+    const percent=transparency?.[key];
+    if(!Number.isFinite(percent))return color;
+    const alpha=Math.max(0,Math.min(100,100-percent))/100;
+    const base=color||defaultColor||(key==='replyBg'?'var(--cskin-ds-bg)':key==='codeBg'?'var(--cskin-ds-panel-2)':'var(--cskin-ds-panel)');
+    return `rgb(from ${base} r g b / ${alpha})`;
+  }
+  function codexPlusSkinAreaCss(colors,transparency={}) {
     const rules = [];
     for (const [area, , selector] of codexPlusSkinAreas) {
-      const bg = codexPlusSkinAreaColor(colors[area + "Bg"]);
+      const bg = areaBackground(colors,transparency,area+"Bg");
       const text = codexPlusSkinAreaColor(colors[area + "Text"]);
       if (area !== "nav" && area !== "sidebar" && !bg && !text) continue;
       // 优先于主题包的 !important；限于对应区域，不修改工具弹层和代码高亮。
       const base = 'html[data-cskin-skin="active"] :is(' + selector + ')';
       if (area === "nav" || area === "sidebar") {
-        const hover = codexPlusSkinAreaColor(colors[area + "HoverBg"]);
-        const selected = codexPlusSkinAreaColor(colors[area + "SelectedBg"]);
+        const hover = areaBackground(colors,transparency,area+"HoverBg","color-mix(in srgb,var(--cskin-ds-green) 9%,var(--cskin-ds-panel))");
+        const selected = areaBackground(colors,transparency,area+"SelectedBg","color-mix(in srgb,var(--cskin-ds-green) 12%,var(--cskin-ds-panel))");
         const thread = '[data-app-action-sidebar-thread-row]';
         const items = area === "nav"
           ? ':is(button, a[href], [role="button"], [role="menuitem"], [role="tab"])'
@@ -35,6 +53,10 @@
       }
       if (bg) {
         rules.push(base + '{background:' + bg + ' !important;transition:background-color 0s !important}');
+        if (area === "reply" || area === "prompt") {
+          const inner=area==='reply'?`${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},[data-message-author-role="user"],[data-markdown-text-style="user-message"]`;
+          rules.push(`${base} :is(${inner}):not(pre,code,pre *,code *,[data-code-block] *){background:transparent!important}`);
+        }
         if (area === "nav") rules.push(base + '::after{background:none !important}');
         if (area === "composer") rules.push(base + ' > [class*="_ComposerLayoutBody_"]{background:transparent !important}');
       }

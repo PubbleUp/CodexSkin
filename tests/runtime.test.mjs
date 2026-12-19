@@ -76,3 +76,65 @@ test("lease, refresh, two windows, table, menu, theme switch", async (t) => {
     assert.equal(await mount(), "applied");
   }
 });
+
+test("background covers padded bubble and actions once, without dimming text or code", async (t) => {
+  const b = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  t.after(() => b.close());
+  const page = await b.newPage();
+  await page.setContent(
+    `<style>#md,#body{background:red!important}.bubble{padding:24px;border-radius:16px}</style><main class="main-surface"><div id="anchor" data-local-conversation-user-anchor><div class="bubble max-w-full rounded-2xl text-start" id="user"><span id="body" data-user-message-bubble>hello</span></div></div><div data-local-conversation-final-assistant="true" id="reply" class="bubble"><div data-content-type="agentMessage"><div id="md" data-markdown-text-style="assistant-message">response<pre id="code">code</pre></div></div><button id="actions">copy</button></div></main>`,
+  );
+  const theme = {
+    userTransparency: 42,
+    areas: { promptBg: "#123456", replyBg: "#654321", codeBg: "#abcdef" },
+    transparency: {
+      promptBg: 60,
+      replyBg: 20,
+      panel: 30,
+      background: 75,
+      panelAlt: 50,
+      codeBg: 100,
+    },
+  };
+  const mount = () =>
+    page.evaluate(
+      `${script}(...${JSON.stringify([theme, img, read("base.css"), "", "alpha"])})`,
+    );
+  assert.equal(await mount(), "applied");
+  const sample = (id) =>
+    page.locator("#" + id).evaluate((el) => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = getComputedStyle(el).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    });
+  assert.equal((await sample("user"))[3], 102);
+  assert.equal((await sample("reply"))[3], 204);
+  for (const id of ["body", "md", "code", "anchor"])
+    assert.equal((await sample(id))[3], 0, id);
+  assert.equal(
+    await page.locator("#actions").evaluate((e) => getComputedStyle(e).opacity),
+    "1",
+  );
+  assert.deepEqual(
+    await page.evaluate(() =>
+      ["bg", "panel", "panel-alt"].map((x) =>
+        Number(
+          document.documentElement.style.getPropertyValue(
+            "--cskin-ds-upload-" + x + "-alpha",
+          ),
+        ),
+      ),
+    ),
+    [0.25, 0.7, 0.5],
+  );
+  theme.transparency.replyBg = 0;
+  delete theme.areas.promptBg;
+  assert.equal(await mount(), "applied");
+  assert.equal((await sample("reply"))[3], 255);
+  assert.equal((await sample("user"))[3], 102);
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.deepEqual(await sample("md"), [255, 0, 0, 255]);
+});
