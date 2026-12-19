@@ -1,0 +1,1360 @@
+import { getPalette } from "./palette.js";
+import React, { useState as use, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open, save, confirm } from "@tauri-apps/plugin-dialog";
+import {
+  House,
+  Layers3,
+  SlidersHorizontal,
+  Orbit,
+  Store,
+  SunMoon,
+  Plug,
+  Settings,
+  Info,
+  Sun,
+  Moon,
+  RefreshCw,
+  ArrowUpRight,
+  Check,
+  ImagePlus,
+  Download,
+  Copy,
+  Trash2,
+  Plus,
+  ArrowUp,
+  Palette,
+  ChevronRight,
+  Search,
+  Power,
+  CloudDownload,
+  PanelLeft,
+} from "lucide-react";
+import "./style.css";
+type Dict = Record<string, any>;
+type Theme = { id: string; name: string; builtin: boolean; appearance: string };
+type Model = {
+  themes: Theme[];
+  prefs: Dict;
+  dark: boolean;
+  auto: boolean;
+  dir: string;
+  isolated: boolean;
+  smoke: boolean;
+};
+const api = <T = any,>(action: string, data: Dict = {}) =>
+  invoke<T>("api", { action, data });
+const pages = [
+  "首页",
+  "我的主题",
+  "主题编辑器",
+  "DreamSkin 社区",
+  "主题市场",
+  "壁纸与外观",
+  "Codex 连接",
+  "系统设置",
+  "关于与更新",
+];
+const icons = [
+  House,
+  Layers3,
+  SlidersHorizontal,
+  Orbit,
+  Store,
+  SunMoon,
+  Plug,
+  Settings,
+  Info,
+];
+const names: Dict = {
+  background: "背景",
+  panel: "面板",
+  panelAlt: "次级面板",
+  accent: "强调",
+  accentAlt: "次级强调",
+  secondary: "辅助",
+  highlight: "高亮",
+  text: "文字",
+  muted: "次级文字",
+  line: "边线",
+};
+const zones: Dict = {
+  nav: "顶部菜单",
+  sidebar: "侧边栏",
+  menu: "弹出菜单",
+  prompt: "我的消息",
+  reply: "助手回复",
+  composer: "输入框",
+  code: "代码块",
+};
+const labels: Dict = {
+  name: "主题名称",
+  brandSubtitle: "品牌副标题",
+  tagline: "标语",
+  projectPrefix: "项目名称前缀",
+  projectLabel: "项目按钮",
+  statusText: "状态文字",
+  quote: "底部文案",
+};
+const defaults = (dark: boolean) =>
+  Object.fromEntries(
+    Object.keys(names).map((k, i) => [
+      k,
+      (dark
+        ? [
+            "#111318",
+            "#191c22",
+            "#20242b",
+            "#90baff",
+            "#a0bdf1",
+            "#8da397",
+            "#9d94a3",
+            "#edf0f1",
+            "#a3aaae",
+            "#405065",
+          ]
+        : [
+            "#f6f6f6",
+            "#fcfcfc",
+            "#eeeff2",
+            "#2563eb",
+            "#5b8bf0",
+            "#88a5c4",
+            "#4741b0",
+            "#212121",
+            "#676767",
+            "#ccd2d7",
+          ])[i],
+    ]),
+  );
+function colorHex(c: string) {
+  const ctx = document.createElement("canvas").getContext("2d")!;
+  ctx.fillStyle = "#aabbcc";
+  ctx.fillStyle = c;
+  ctx.fillRect(0, 0, 1, 1);
+  return (
+    "#" +
+    Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3))
+      .map((v) => v.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+function Toggle({ on, set }: { on: boolean; set: (x: boolean) => void }) {
+  return (
+    <button
+      className={"toggle " + (on ? "active" : "")}
+      role="switch"
+      aria-checked={on}
+      onClick={() => set(!on)}
+    >
+      <i />
+    </button>
+  );
+}
+function Row({
+  title,
+  desc,
+  children,
+}: {
+  title: string;
+  desc?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="row">
+      <div>
+        <b>{title}</b>
+        {desc && <small>{desc}</small>}
+      </div>
+      {children}
+    </div>
+  );
+}
+function Art({ id, rev = 0 }: { id: string; rev?: number }) {
+  const [src, set] = use("");
+  useEffect(() => {
+    let live = true;
+    api("thumbnail", { id }).then((v) => live && set(v));
+    return () => {
+      live = false;
+    };
+  }, [id, rev]);
+  return src === "video" ? (
+    <div className="movie">▶ 视频壁纸</div>
+  ) : src ? (
+    <img className="thumb" alt="" src={src} />
+  ) : null;
+}
+function Swatch({
+  label,
+  value,
+  fallback,
+  set,
+}: {
+  label: string;
+  value?: string;
+  fallback: string;
+  set: (c: string) => void;
+}) {
+  const c = value || fallback;
+  return (
+    <label className="swatch">
+      <span>{label}</span>
+      <input
+        type="color"
+        title={c}
+        value={colorHex(c)}
+        onChange={(e) => set(e.target.value)}
+      />
+      <input
+        value={value || ""}
+        placeholder={c}
+        onChange={(e) => set(e.target.value)}
+      />
+      <button title="恢复默认" onClick={() => set("")}>
+        ↺
+      </button>
+    </label>
+  );
+}
+function Preview({
+  theme: t,
+  src,
+  colors: c,
+}: {
+  theme: Dict;
+  src: string;
+  colors: Dict;
+}) {
+  const w = t.wall || {},
+    area = t.areas || {};
+  const surface = (zone: string) => ({
+    color: area[zone + "Text"] || c.text,
+    background:
+      area[zone + "Bg"] ||
+      `color-mix(in srgb,${zone === "reply" ? c.background : c.panel} ${100 - (t.userTransparency ?? 30)}%,transparent)`,
+    borderColor: area[zone + "Border"] || c.line,
+  });
+  const style = {
+    filter: `blur(${(w.blur || 0) / 3}px)`,
+    transform: `scale(${(w.scale || 100) / 100})`,
+    objectPosition: `${w.x ?? 50}% ${w.y ?? 50}%`,
+    transformOrigin: `${w.x ?? 50}% ${w.y ?? 50}%`,
+  };
+  return (
+    <div
+      className="preview"
+      style={{ color: c.text, background: c.background }}
+    >
+      {src.startsWith("data:video") ? (
+        <video src={src} muted autoPlay loop style={style} />
+      ) : (
+        src && <img src={src} style={style} />
+      )}
+      <div style={surface("nav")}>
+        <PanelLeft size={14} /> Codex　 {t.name}
+      </div>
+      <section>
+        <aside style={surface("sidebar")}>
+          <b>＋ 新对话</b>
+          <p>项目</p>
+          <div
+            style={{
+              background:
+                area.sidebarSelectedBg ||
+                `color-mix(in srgb,${c.accent} 12%,${c.panel})`,
+            }}
+          >
+            设计工作台
+          </div>
+          <p>探索灵感</p>
+        </aside>
+        <article>
+          <span style={surface("prompt")}>为我整理今天的任务</span>
+          <p style={surface("reply")}>好的，从最重要的一件事开始。</p>
+          <footer style={surface("composer")}>
+            询问 Codex… <ArrowUp size={19} style={{ background: c.accent }} />
+          </footer>
+        </article>
+      </section>
+    </div>
+  );
+}
+function App() {
+  const [m, model] = use<Model>(),
+    [page, go] = use(0),
+    [status, report] = use<Dict>({}),
+    [msg, toast] = use(""),
+    [draft, edit] = use<Dict>({}),
+    [src, media] = use(""),
+    [path, file] = use(""),
+    [query, search] = use(""),
+    [category, filter] = use("全部"),
+    [sort, order] = use("默认"),
+    [catalog, remote] = use<Dict>({}),
+    [dialog, preview] = use<Dict>(),
+    [busy, wait] = use(""),
+    [rev, tick] = use(0),
+    [connection, fields] = use<Dict>({}),
+    [update, result] = use<Dict>(),
+    [tab, section] = use(0),
+    [sample, pick] = use<Dict>({});
+  const version = useRef(0);
+  async function reload() {
+    const data = await api<Model>("overview");
+    model(data);
+    fields(data.prefs);
+    return data;
+  }
+  async function check(apply = false) {
+    report(await api(apply ? "apply" : "check"));
+  }
+  useEffect(() => {
+    const handler = (e: PromiseRejectionEvent) => {
+      toast(String(e.reason));
+      e.preventDefault();
+    };
+    window.addEventListener("unhandledrejection", handler);
+    const un = listen<Dict>("status", (e) => report(e.payload));
+    reload().then(async (data) => {
+      await check();
+      if (data.smoke) {
+        await new Promise((r) => setTimeout(r, 400));
+        const view = document.body.innerText.slice(0, 400);
+        const previous = await api("smoke");
+        const saved = await reload();
+        await openEditor(saved.prefs.selected);
+        await new Promise((r) => setTimeout(r, 450));
+        const swatches = [
+          ...Array.from(
+            document.querySelectorAll<HTMLInputElement>("input[type=color]"),
+          ),
+        ].map((e) => e.value);
+        await api("ready", {
+          previous,
+          view,
+          swatches,
+          themes: saved.themes.length,
+          prefs: saved.prefs,
+        });
+        await api("quit");
+      }
+    });
+    return () => {
+      un.then((f) => f());
+      window.removeEventListener("unhandledrejection", handler);
+    };
+  }, []);
+  useEffect(() => {
+    if (!msg) return;
+    const tm = setTimeout(() => toast(""), 5600);
+    return () => clearTimeout(tm);
+  }, [msg]);
+  const p = m?.prefs || {},
+    themes = m?.themes || [],
+    dark = status.dark ?? m?.dark,
+    active = p.follow ? (dark ? p.night : p.day) : p.selected,
+    current = themes.find((t) => t.id === active),
+    applied = status.applied > 0 && p.enabled;
+  const isDark =
+      draft.appearance === "dark" ||
+      (!["dark", "light"].includes(draft.appearance) && dark),
+    colors = {
+      ...defaults(isDark),
+      ...sample,
+      ...draft.palette,
+      ...draft.colors,
+    };
+  const area = draft.areas || {},
+    w = draft.wall || {},
+    photo = draft.companion || {};
+  useEffect(() => {
+    document.documentElement.dataset.mode =
+      p.appearance === "auto" ? (dark ? "dark" : "light") : p.appearance;
+  }, [dark, p.appearance]);
+  useEffect(() => {
+    let live = true;
+    pick({});
+    if (src)
+      getPalette(src, isDark ? "dark" : "light").then((v: Dict) => {
+        if (live) pick(v);
+      });
+    return () => {
+      live = false;
+    };
+  }, [src, isDark]);
+  async function settings(delta: Dict, manual = false) {
+    await api("prefs", { ...p, ...delta });
+    await reload();
+    await check(manual);
+  }
+  async function apply(id: string) {
+    await settings({ enabled: true, selected: id, follow: false }, true);
+    toast("已设置手动主题");
+    preview(undefined);
+  }
+  async function openEditor(id: string, to = 2) {
+    const n = ++version.current;
+    const [t, s] = await Promise.all([
+      api("load", { id }),
+      api("media", { id }),
+    ]);
+    if (n !== version.current) return;
+    edit(t);
+    media(s);
+    file("");
+    section(0);
+    go(to);
+  }
+  function navigate(i: number) {
+    search("");
+    filter("全部");
+    order("默认");
+    if (i === 2 || i === 5) {
+      openEditor(active, i);
+      return;
+    }
+    go(i);
+    if (i === 3 || i === 4) load(i);
+  }
+  async function load(i: number) {
+    const key = i === 3 ? "community" : "market";
+    wait("正在同步主题…");
+    try {
+      const data = await api(key);
+      remote((c) => ({ ...c, [key]: data }));
+    } finally {
+      wait("");
+    }
+  }
+  async function task(text: string, action: () => Promise<void>) {
+    wait(text);
+    try {
+      await action();
+    } finally {
+      wait("");
+    }
+  }
+  async function choose(create = false) {
+    const f = await open({
+      filters: [
+        {
+          name: "图片与视频",
+          extensions: [
+            "jpg",
+            "jpeg",
+            "png",
+            "gif",
+            "bmp",
+            "webp",
+            "mp4",
+            "webm",
+            "heic",
+            "tiff",
+            "tif",
+          ],
+        },
+      ],
+    });
+    if (!f) return;
+    if (create) {
+      const name = f
+        .split(/[\\/]/)
+        .pop()!
+        .replace(/\.[^.]+$/, "");
+      const id = await api("save", {
+        path: f,
+        config: { name, appearance: "auto" },
+      });
+      await reload();
+      await openEditor(id);
+    } else {
+      const s = await api("choose", { path: f });
+      media(s);
+      file(f);
+    }
+  }
+  async function persist(copy = false, activate = false, t = draft) {
+    const id = await api("save", {
+      id: t.id,
+      config: t,
+      copy,
+      path: t === draft ? path : "",
+    });
+    tick((r) => r + 1);
+    await reload();
+    if (activate) await apply(id);
+    if (t === draft) await openEditor(id, page);
+    toast("已保存到我的主题");
+  }
+  async function importFile(plus = false) {
+    const f = await open(
+      plus
+        ? { directory: true, title: "选择 Codex++ 的 dream-skin/themes 文件夹" }
+        : {
+            filters: [
+              { name: "主题包", extensions: ["zip", "cskin", "dreamskin"] },
+            ],
+          },
+    );
+    if (!f) return;
+    await task("正在复制并校验…", async () => {
+      const id = await api(plus ? "plus" : "import", { path: f });
+      await reload();
+      toast(plus ? `已复制 ${id} 个主题` : "导入成功");
+    });
+  }
+  async function exportFile(id: string, full: boolean) {
+    const ext = full ? "cskin" : "zip";
+    const f = await save({
+      defaultPath: id + "." + ext,
+      filters: [{ name: full ? "完整备份" : "兼容包", extensions: [ext] }],
+    });
+    if (f) {
+      await api("export", { id, path: f, full });
+      toast("主题已导出");
+    }
+  }
+  const source = page === 3 ? "community" : "market",
+    data = catalog[source],
+    list: Dict[] = data?.items || [];
+  const tags = (t: Dict): string[] =>
+    Array.isArray(t.tags)
+      ? t.tags
+      : Array.isArray(t.displayMeta?.tags)
+        ? t.displayMeta.tags
+        : [t.displayMeta?.category || "社区主题"];
+  const categories = Array.from(new Set(list.flatMap(tags))).filter(
+    (v) => typeof v === "string",
+  );
+  const visible = list
+    .filter(
+      (t) =>
+        (category === "全部" || tags(t).includes(category)) &&
+        [t.name, t.author, t.authorDisplayName, t.description, ...tags(t)]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.toLowerCase()),
+    )
+    .sort((a, b) =>
+      sort === "名称"
+        ? a.name.localeCompare(b.name, "zh")
+        : sort === "下载量"
+          ? b.downloadCount - a.downloadCount
+          : sort === "已安装优先"
+            ? Number(b.installed) - Number(a.installed)
+            : 0,
+    );
+  async function install(t: Dict) {
+    await task("下载并校验主题…", async () => {
+      const id = await api("install", { source, id: t.id });
+      await reload();
+      remote((c) => ({
+        ...c,
+        [source]: {
+          ...data,
+          items: list.map((v) =>
+            v.id === t.id
+              ? {
+                  ...v,
+                  installed: true,
+                  installedVersion: t.version,
+                  updateAvailable: false,
+                }
+              : v,
+          ),
+        },
+      }));
+      preview(undefined);
+      toast("已安装，可在我的主题中编辑");
+      await apply(id);
+    });
+  }
+  function remoteButton(t: Dict) {
+    const key = t.themeId || t.id,
+      installed = t.installed && themes.some((v) => v.id === key);
+    return (
+      <button
+        className="primary"
+        disabled={!!busy || t.applyCompatible === false}
+        onClick={() =>
+          installed && !t.updateAvailable ? apply(key) : install(t)
+        }
+      >
+        {t.applyCompatible === false
+          ? "仅预览"
+          : installed
+            ? t.updateAvailable
+              ? "更新并应用"
+              : "应用"
+            : "安装并应用"}
+      </button>
+    );
+  }
+  function themeSelect(id: string, set: (key: string) => void) {
+    return (
+      <select value={id} onChange={(e) => set(e.target.value)}>
+        {themes.map((t) => (
+          <option value={t.id} key={t.id}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  const statusText = applied
+    ? `${status.applied} / ${status.total} 个窗口已生效`
+    : !p.enabled
+      ? "皮肤已关闭"
+      : status.total
+        ? "已连接，待应用"
+        : "等待 Codex 连接";
+  const follow = (
+    <div className="box">
+      <Row
+        title="跟随系统明暗"
+        desc={dark ? "系统当前为深色" : "系统当前为浅色"}
+      >
+        <Toggle on={p.follow} set={(follow) => settings({ follow })} />
+      </Row>
+      {p.follow ? (
+        <>
+          <Row title="日间主题">
+            {themeSelect(p.day, (day) => settings({ day }))}
+          </Row>
+          <Row title="夜间主题">
+            {themeSelect(p.night, (night) => settings({ night }))}
+          </Row>
+        </>
+      ) : (
+        <Row title="手动主题">
+          {themeSelect(p.selected, (selected) => settings({ selected }))}
+        </Row>
+      )}
+    </div>
+  );
+  const actions = (
+    <div className="actions">
+      <button onClick={() => choose(true)} className="primary">
+        <Plus />
+        新建主题
+      </button>
+      <button onClick={() => importFile()}>
+        <Download />
+        导入包
+      </button>
+      <button onClick={() => importFile(true)}>从 Codex++ 复制</button>
+    </div>
+  );
+  if (!m) return <div className="loading">{msg || "正在打开主题库…"}</div>;
+  return (
+    <>
+      <nav>
+        <div className="brand">
+          <img src="/logo.svg" />
+          Codex Skin
+        </div>
+        {pages.map((label, i) => {
+          const Icon = icons[i];
+          return (
+            <React.Fragment key={i}>
+              {[1, 3, 6].includes(i) && (
+                <small>{i === 1 ? "个性化" : i === 3 ? "发现" : "应用"}</small>
+              )}
+              <button
+                className={page === i ? "selected" : ""}
+                onClick={() => navigate(i)}
+              >
+                <Icon />
+                {label}
+              </button>
+            </React.Fragment>
+          );
+        })}
+        <div className="bottom">
+          <button onClick={() => navigate(6)}>
+            <i className={applied ? "dot live" : "dot"} />
+            {statusText}
+          </button>
+          <small>Codex Skin　1.0.0</small>
+        </div>
+      </nav>
+      <main>
+        <header>
+          <h1>{pages[page]}</h1>
+          {page === 0 ? (
+            <button onClick={() => check()}>
+              <RefreshCw />
+              检查状态
+            </button>
+          ) : page === 1 ? (
+            actions
+          ) : page === 3 || page === 4 ? (
+            <button onClick={() => load(page)}>
+              <RefreshCw />
+              刷新
+            </button>
+          ) : null}
+        </header>
+        {page === 0 && (
+          <>
+            <div className="hero">
+              <Art id={active} rev={rev} />
+              <div>
+                <label>
+                  <i className={applied ? "dot live" : "dot"} />
+                  {statusText}
+                </label>
+                <h2>{current?.name}</h2>
+                <p>
+                  {p.follow ? "跟随系统" : "手动选择"}　·　
+                  {dark ? "夜间" : "日间"}外观
+                </p>
+                <div className="actions">
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      settings({ enabled: !p.enabled }, !p.enabled)
+                    }
+                  >
+                    <Power />
+                    {p.enabled ? "恢复原有外观" : "启用皮肤"}
+                  </button>
+                  <button onClick={() => navigate(2)}>
+                    <SlidersHorizontal />
+                    编辑主题
+                  </button>
+                </div>
+              </div>
+            </div>
+            {!status.total && (
+              <button className="tip" onClick={() => navigate(6)}>
+                <Plug />
+                尚未连接 Codex，查看启动方式和端口设置
+                <ChevronRight />
+              </button>
+            )}
+            <div className="heading">
+              <h3>日夜切换</h3>
+              <button className="link" onClick={() => navigate(5)}>
+                壁纸与外观 <ArrowUpRight />
+              </button>
+            </div>
+            {follow}
+            <div className="heading">
+              <h3>我的主题</h3>
+              <button className="link" onClick={() => navigate(1)}>
+                查看全部 <ChevronRight />
+              </button>
+            </div>
+            <div className="grid">
+              {themes.slice(0, 3).map((t) => (
+                <button
+                  className="tile"
+                  key={t.id}
+                  onClick={() => openEditor(t.id)}
+                >
+                  <Art id={t.id} rev={rev} />
+                  <b>
+                    {t.name}
+                    {t.id === active && <Check />}
+                  </b>
+                </button>
+              ))}
+              <button className="new" onClick={() => choose(true)}>
+                <ImagePlus />
+                从图片或视频新建
+              </button>
+            </div>
+          </>
+        )}
+        {page === 1 && (
+          <>
+            <div className="actions">
+              {["全部", "内置", "自定义"].map((v) => (
+                <button
+                  className={category === v ? "selected" : ""}
+                  key={v}
+                  onClick={() => filter(v)}
+                >
+                  {v}
+                </button>
+              ))}
+              <input
+                placeholder="搜索我的主题"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+            </div>
+            <div className="grid">
+              {themes
+                .filter(
+                  (t) =>
+                    t.name.toLowerCase().includes(query.toLowerCase()) &&
+                    (category === "全部" ||
+                      t.builtin === (category === "内置")),
+                )
+                .map((t) => (
+                  <section className="card" key={t.id}>
+                    <button className="cover" onClick={() => openEditor(t.id)}>
+                      <Art id={t.id} rev={rev} />
+                    </button>
+                    <div>
+                      <b>
+                        {t.name} {t.id === active && "✓"}
+                      </b>
+                      <small>
+                        {t.builtin ? "内置" : "自定义"} ·{" "}
+                        {t.appearance === "light"
+                          ? "浅色"
+                          : t.appearance === "dark"
+                            ? "深色"
+                            : "自动"}
+                      </small>
+                      <div className="actions">
+                        <button className="primary" onClick={() => apply(t.id)}>
+                          应用
+                        </button>
+                        <button onClick={() => openEditor(t.id)}>编辑</button>
+                        <button
+                          title="复制"
+                          onClick={async () =>
+                            persist(true, false, {
+                              ...(await api("load", { id: t.id })),
+                              name: t.name + " 副本",
+                            })
+                          }
+                        >
+                          <Copy />
+                        </button>
+                        {!t.builtin && (
+                          <button
+                            title="删除"
+                            onClick={async () => {
+                              if (await confirm("删除「" + t.name + "」？")) {
+                                await api("delete", { id: t.id });
+                                await reload();
+                              }
+                            }}
+                          >
+                            <Trash2 />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        className="link"
+                        onClick={() => exportFile(t.id, true)}
+                      >
+                        完整备份
+                      </button>
+                      　
+                      <button
+                        className="link"
+                        onClick={() => exportFile(t.id, false)}
+                      >
+                        导出 ZIP
+                      </button>
+                    </div>
+                  </section>
+                ))}
+            </div>
+          </>
+        )}
+        {(page === 2 || page === 5) && (
+          <>
+            <div className="tools">
+              {themeSelect(draft.id, (id) => openEditor(id, page))}
+              <button onClick={() => choose()}>
+                <ImagePlus />
+                更换壁纸
+              </button>
+              <button onClick={() => persist()}>
+                {themes.find((t) => t.id === draft.id)?.builtin
+                  ? "另存副本"
+                  : "保存"}
+              </button>
+              <button className="primary" onClick={() => persist(false, true)}>
+                保存并应用
+              </button>
+            </div>
+            <div className="editing">
+              <div>
+                <Preview theme={draft} colors={colors} src={src} />
+                <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
+                {page === 5 && follow}
+              </div>
+              <div className="box form">
+                {page === 2 ? (
+                  <>
+                    <div className="tabs">
+                      {["配色", "分区", "文案", "照片"].map((v, i) => (
+                        <button
+                          key={v}
+                          className={tab === i ? "selected" : ""}
+                          onClick={() => section(i)}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                    {tab === 0 && (
+                      <>
+                        <Row title="外观">
+                          <select
+                            value={draft.appearance || "auto"}
+                            onChange={(e) =>
+                              edit({ ...draft, appearance: e.target.value })
+                            }
+                          >
+                            <option value="auto">跟随系统</option>
+                            <option value="light">浅色</option>
+                            <option value="dark">深色</option>
+                          </select>
+                        </Row>
+                        {Object.keys(names).map((k) => (
+                          <Swatch
+                            key={k}
+                            label={names[k]}
+                            value={draft.colors?.[k] || draft.palette?.[k]}
+                            fallback={colors[k]}
+                            set={(v) =>
+                              edit({
+                                ...draft,
+                                colors: {
+                                  ...colors,
+                                  [k]: v || sample[k] || defaults(isDark)[k],
+                                },
+                              })
+                            }
+                          />
+                        ))}
+                      </>
+                    )}
+                    {tab === 1 &&
+                      Object.keys(zones).map((k) => (
+                        <div key={k}>
+                          <h4>{zones[k]}</h4>
+                          {Object.entries({
+                            Bg: "背景",
+                            Text: "文字",
+                            Border: "边框",
+                            ...(["sidebar", "nav", "menu"].includes(k)
+                              ? { HoverBg: "悬停", SelectedBg: "选中" }
+                              : {}),
+                          }).map(([key, label]) => (
+                            <Swatch
+                              key={key}
+                              label={label}
+                              value={area[k + key]}
+                              fallback={
+                                key === "Text"
+                                  ? colors.text
+                                  : key === "Border"
+                                    ? colors.line
+                                    : key === "Bg"
+                                      ? k === "reply"
+                                        ? colors.background
+                                        : colors.panel
+                                      : colorHex(
+                                          `color-mix(in srgb,${colors.accent} ${key === "HoverBg" ? 9 : 12}%,${colors.panel})`,
+                                        )
+                              }
+                              set={(v) =>
+                                edit({
+                                  ...draft,
+                                  areas: { ...area, [k + key]: v },
+                                })
+                              }
+                            />
+                          ))}
+                        </div>
+                      ))}
+                    {tab === 2 &&
+                      Object.keys(labels).map((k) => (
+                        <label className="field" key={k}>
+                          {labels[k]}
+                          <input
+                            value={draft[k] || ""}
+                            onChange={(e) =>
+                              edit({ ...draft, [k]: e.target.value })
+                            }
+                          />
+                        </label>
+                      ))}
+                    {tab === 3 && (
+                      <>
+                        <h4>输入框旁照片</h4>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            if (f.size > 180000)
+                              return toast("照片需小于 180 KB");
+                            const r = new FileReader();
+                            r.onload = () =>
+                              edit({
+                                ...draft,
+                                companion: {
+                                  ...photo,
+                                  dataUrl: r.result,
+                                  enabled: true,
+                                },
+                              });
+                            r.readAsDataURL(f);
+                          }}
+                        />
+                        {photo.dataUrl && (
+                          <>
+                            <img className="photo" src={photo.dataUrl} />
+                            <Row title="显示">
+                              <Toggle
+                                on={photo.enabled !== false}
+                                set={(enabled) =>
+                                  edit({
+                                    ...draft,
+                                    companion: { ...photo, enabled },
+                                  })
+                                }
+                              />
+                            </Row>
+                            <Row title="位置">
+                              <select
+                                value={photo.side || "auto"}
+                                onChange={(e) =>
+                                  edit({
+                                    ...draft,
+                                    companion: {
+                                      ...photo,
+                                      side: e.target.value,
+                                    },
+                                  })
+                                }
+                              >
+                                {["auto", "left", "right"].map((k, i) => (
+                                  <option key={k} value={k}>
+                                    {["自动", "左侧", "右侧"][i]}
+                                  </option>
+                                ))}
+                              </select>
+                            </Row>
+                            {["width", "offsetX", "offsetY"].map((k, i) => (
+                              <Row
+                                key={k}
+                                title={["宽度", "水平偏移", "垂直偏移"][i]}
+                              >
+                                <input
+                                  type="number"
+                                  value={photo[k] ?? [96, 0, 4][i]}
+                                  onChange={(e) =>
+                                    edit({
+                                      ...draft,
+                                      companion: {
+                                        ...photo,
+                                        [k]: +e.target.value,
+                                      },
+                                    })
+                                  }
+                                />
+                              </Row>
+                            ))}
+                            <button
+                              onClick={() =>
+                                edit({ ...draft, companion: undefined })
+                              }
+                            >
+                              移除照片
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <h3>壁纸调整</h3>
+                    {["opacity", "blur", "scale", "x", "y"].map((k, i) => {
+                      const v =
+                        i === 0
+                          ? (draft.userTransparency ?? 30)
+                          : (w[k] ?? [30, 0, 100, 50, 50][i]);
+                      return (
+                        <label className="slider" key={k}>
+                          {
+                            [
+                              "壁纸透出",
+                              "模糊",
+                              "缩放",
+                              "水平位置",
+                              "垂直位置",
+                            ][i]
+                          }
+                          <b>
+                            {v}
+                            {i === 1 ? " px" : "%"}
+                          </b>
+                          <input
+                            type="range"
+                            min={i === 2 ? 100 : 0}
+                            max={[100, 24, 200, 100, 100][i]}
+                            value={v}
+                            onChange={(e) =>
+                              edit({
+                                ...draft,
+                                ...(i === 0
+                                  ? { userTransparency: +e.target.value }
+                                  : { wall: { ...w, [k]: +e.target.value } }),
+                              })
+                            }
+                          />
+                        </label>
+                      );
+                    })}
+                    <Row title="对话壁纸">
+                      <select
+                        value={draft.art?.taskMode || "ambient"}
+                        onChange={(e) =>
+                          edit({
+                            ...draft,
+                            art: { ...draft.art, taskMode: e.target.value },
+                          })
+                        }
+                      >
+                        <option value="ambient">柔和</option>
+                        <option value="full">完整</option>
+                        <option value="off">关闭</option>
+                      </select>
+                    </Row>
+                    <button
+                      onClick={() =>
+                        edit({
+                          ...draft,
+                          userTransparency: undefined,
+                          wall: {},
+                        })
+                      }
+                    >
+                      恢复默认参数
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+        {(page === 3 || page === 4) && (
+          <>
+            <div className="tools">
+              <Search />
+              <input
+                placeholder="搜索名称、作者或标签"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              <select value={category} onChange={(e) => filter(e.target.value)}>
+                {["全部", ...categories].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+              <select value={sort} onChange={(e) => order(e.target.value)}>
+                {[
+                  "默认",
+                  "名称",
+                  "已安装优先",
+                  ...(page === 3 ? ["下载量"] : []),
+                ].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+              <small>{visible.length} 个主题</small>
+            </div>
+            {data?.warning && <p>{data.warning}</p>}
+            <div className="grid">
+              {visible.map((t) => (
+                <section className="card" key={t.id}>
+                  <button className="cover" onClick={() => preview(t)}>
+                    <img
+                      className="thumb"
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      src={t.previewUrl}
+                      alt={t.name}
+                    />
+                  </button>
+                  <div>
+                    <b>{t.name}</b>
+                    <small>
+                      {t.author || t.authorDisplayName} · v{t.version} ·{" "}
+                      {t.license}
+                    </small>
+                    {remoteButton(t)}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </>
+        )}
+        {page === 6 && (
+          <>
+            <div className="box">
+              <Row
+                title={statusText}
+                desc={status.error || `已识别 ${status.total} 个窗口`}
+              >
+                <button onClick={() => settings({ enabled: true }, true)}>
+                  立即接管
+                </button>
+              </Row>
+              <Row title="自动接管" desc="发现可连接的新窗口后应用当前主题">
+                <Toggle
+                  on={p.takeover}
+                  set={(takeover) => settings({ takeover })}
+                />
+              </Row>
+              <Row
+                title="本机调试端口"
+                desc="使用 Codex++ 时，请填写它的实际端口。"
+              >
+                <input
+                  type="number"
+                  value={connection.port}
+                  onChange={(e) =>
+                    fields({ ...connection, port: +e.target.value })
+                  }
+                />
+              </Row>
+              <Row title="原生 Codex 路径">
+                <input
+                  className="wide"
+                  placeholder="留空自动识别"
+                  value={connection.executable}
+                  onChange={(e) =>
+                    fields({ ...connection, executable: e.target.value })
+                  }
+                />
+              </Row>
+              <div className="actions">
+                <button onClick={() => settings(connection)}>保存连接</button>
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    await settings(connection);
+                    await api("launch");
+                    toast("已请求启动 Codex");
+                  }}
+                >
+                  启动原生 Codex
+                </button>
+              </div>
+            </div>
+            <p>
+              普通启动的 Codex 可能没有开放调试端口。请先自行完全退出
+              Codex，再从这里启动。端口仅用于本机调试，请只在可信设备上使用。连接检查仅识别开放该端口的窗口。
+            </p>
+          </>
+        )}
+        {page === 7 && (
+          <div className="box">
+            <Row title="程序外观">
+              <select
+                value={p.appearance}
+                onChange={(e) => settings({ appearance: e.target.value })}
+              >
+                <option value="auto">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </Row>
+            <Row title="开机自启动">
+              <Toggle
+                on={m.auto}
+                set={async (on) => {
+                  await api("startup", { on });
+                  await reload();
+                }}
+              />
+            </Row>
+            <Row title="最小化到托盘">
+              <Toggle
+                on={p.minimize}
+                set={(minimize) => settings({ minimize })}
+              />
+            </Row>
+            <Row title="关闭窗口后后台运行">
+              <Toggle
+                on={p.background}
+                set={(background) => settings({ background })}
+              />
+            </Row>
+            <Row title="配置与主题库" desc={m.dir}>
+              <button onClick={() => api("quit")}>恢复并退出</button>
+            </Row>
+          </div>
+        )}
+        {page === 8 && (
+          <div className="box">
+            <img width="72" src="/logo.svg" />
+            <h2>Codex Skin</h2>
+            <p>1.0.0　·　PubbleUp　·　AGPL-3.0-only</p>
+            <p>
+              基于 CodexPlusPlus 和 Codex Dream Skin Studio
+              的开源皮肤组件。独立项目，与 OpenAI 无隶属关系。
+            </p>
+            <Row
+              title="版本来源"
+              desc="填写独立发行仓库，手动检查 GitHub Releases。"
+            >
+              <input
+                placeholder="owner/repo"
+                value={connection.updates}
+                onChange={(e) =>
+                  fields({ ...connection, updates: e.target.value })
+                }
+              />
+            </Row>
+            <button
+              onClick={async () => {
+                await settings(connection);
+                result(await api("update"));
+              }}
+            >
+              <CloudDownload />
+              保存并检查更新
+            </button>
+            {update && (
+              <p>
+                {update.newer ? "可更新至 " + update.version : "已是最新版本"}　
+                <button onClick={() => api("release")}>打开发行下载页</button>
+              </p>
+            )}
+          </div>
+        )}
+      </main>
+      {dialog && (
+        <div className="shade" onClick={() => preview(undefined)}>
+          <section onClick={(e) => e.stopPropagation()}>
+            <img src={dialog.previewUrl} alt={dialog.name} />
+            <h3>{dialog.name}</h3>
+            <p>
+              {dialog.description || dialog.authorDisplayName} ·{" "}
+              {dialog.license}
+            </p>
+            <div className="actions">
+              {remoteButton(dialog)}
+              <button onClick={() => preview(undefined)}>关闭</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {(busy || msg) && (
+        <div className="toast" onClick={() => toast("")}>
+          {busy || msg}
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
