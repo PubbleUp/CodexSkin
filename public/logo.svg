@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="230" fill="#193c39"/><g stroke="#193c39" stroke-width="25" stroke-linejoin="round"><path d="M140 674L512 470L884 674L512 875Z" fill="#51a68e"/><path d="M140 510L512 306L884 510L512 711Z" fill="#9adebb"/><path d="M140 346L512 142L884 346L512 547Z" fill="#effce7"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Codex Skin</title>
+  <defs>
+    <linearGradient id="tile" x1="129" y1="16" x2="810" y2="1010" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#175951"/><stop offset=".52" stop-color="#0A383B"/><stop offset="1" stop-color="#071F2C"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="440" y1="0" x2="440" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#86D6BF" stop-opacity=".5"/><stop offset=".57" stop-color="#429888" stop-opacity=".12"/><stop offset="1" stop-color="#529484" stop-opacity=".48"/>
+    </linearGradient>
+    <linearGradient id="silk" x1="505" y1="153" x2="300" y2="722" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F3FFE8"/><stop offset=".47" stop-color="#ACFCD5"/><stop offset="1" stop-color="#43D8BB"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="289" y1="609" x2="761" y2="807" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0F7369"/><stop offset=".33" stop-color="#18C6A7"/><stop offset=".77" stop-color="#62F1BF"/><stop offset="1" stop-color="#C2FFD3"/>
+    </linearGradient>
+    <linearGradient id="tip" x1="470" y1="540" x2="357" y2="711" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F4FFE1"/><stop offset="1" stop-color="#5EE9B8"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="1004" height="1004" rx="233" fill="url(#tile)" stroke="url(#rim)" stroke-width="12"/>
+  <path fill="url(#fold)" d="M202 647C259 780 384 858 526 858C637 858 734 808 805 720Q825 695 797 675L709 609Q686 592 666 614C620 667 579 691 520 691C446 691 397 657 364 599Z"/>
+  <path fill="url(#silk)" d="M266 749C201 685 165 602 165 508C165 314 320 159 515 159C588 159 650 181 702 210Q729 226 712 253L657 343Q643 367 615 352C585 336 553 326 515 326C414 326 332 407 332 508C332 529 336 549 343 568C387 543 434 533 488 542C396 567 366 657 314 727Q290 762 266 749Z"/>
+  <path fill="url(#tip)" d="M266 749C241 713 266 642 317 590C358 548 418 527 488 542C416 584 383 697 314 743Q285 764 266 749Z"/>
+  <path fill="#E1FFC2" d="M752 302Q765 264 778 302C801 385 817 401 896 424Q932 436 896 449C817 471 801 489 778 571Q765 609 752 571C729 489 713 471 634 449Q598 436 634 424C713 401 729 385 752 302Z"/>
+</svg>
