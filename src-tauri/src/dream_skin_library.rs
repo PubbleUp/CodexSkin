@@ -80,9 +80,42 @@ fn valid_theme_id(value: &str) -> bool {
         })
 }
 
+const EDITOR_DEFAULTS: &str = "editor-defaults.json";
+
+pub fn editor_defaults(theme: &DreamSkinThemeDraft) -> anyhow::Result<DreamSkinThemeConfig> {
+    let path = Path::new(&theme.image_path).with_file_name(EDITOR_DEFAULTS);
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Legacy themes have no snapshot. Keep their palette but clear local area overrides.
+            let mut original = theme.config.clone();
+            original.extra_fields.remove("areas");
+            original.extra_fields.remove("transparency");
+            return Ok(original);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if !meta.is_file() || meta.len() > THEME_CONFIG_LIMIT {
+        bail!("无效的主题默认设置");
+    }
+    let config: DreamSkinThemeConfig = serde_json::from_slice(&std::fs::read(path)?)?;
+    if config.id != theme.config.id {
+        bail!("主题默认设置与当前主题不匹配");
+    }
+    Ok(config)
+}
+
 pub fn save_dream_skin_theme(
     state_dir: &Path,
     draft: &DreamSkinThemeDraft,
+) -> anyhow::Result<DreamSkinThemeSummary> {
+    save_with_defaults(state_dir, draft, None)
+}
+
+pub fn save_with_defaults(
+    state_dir: &Path,
+    draft: &DreamSkinThemeDraft,
+    defaults: Option<&DreamSkinThemeConfig>,
 ) -> anyhow::Result<DreamSkinThemeSummary> {
     validate_theme_draft(draft)?;
     if crate::builtin(&draft.config.id) {
@@ -121,6 +154,15 @@ pub fn save_dream_skin_theme(
             {
                 copy_extras(folder, &staging)?;
             }
+        }
+        if let Some(original) = defaults {
+            let mut original = original.clone();
+            original.id.clone_from(&draft.config.id);
+            let bytes = serde_json::to_vec(&original)?;
+            if bytes.len() as u64 > THEME_CONFIG_LIMIT {
+                bail!("主题默认设置过大");
+            }
+            crate::settings::atomic_write(&staging.join(EDITOR_DEFAULTS), &bytes)?;
         }
         let config = serde_json::to_vec_pretty(&draft.config)?;
         if config.len() as u64 > THEME_CONFIG_LIMIT {
@@ -375,6 +417,7 @@ fn ensure_known_theme_directory(directory: &Path) -> anyhow::Result<()> {
         let known = metadata.file_type().is_file()
             && !metadata.file_type().is_symlink()
             && (name == THEME_CONFIG_FILE
+                || name == EDITOR_DEFAULTS
                 || name == ".dream-skin-import.jpg"
                 || (name.starts_with("image.") && supported_image_extension(&path))
                 || matches!(name, "theme.css" | "manifest.json" | "LICENSE.txt"));
