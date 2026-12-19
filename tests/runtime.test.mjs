@@ -215,7 +215,7 @@ test("composer focus and blur use separate fills, borders and fallback settings"
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent(
-    '<main class="main-surface"><button id="outside">other</button><div id="box" class="_ComposerLayoutRoot_x"><div class="_ComposerLayoutBody_x"><div contenteditable="true" class="ProseMirror">hello</div></div></div><div class="composer-surface-chrome"><textarea></textarea></div></main>',
+    '<main class="main-surface"><button id="outside">other</button><div id="box" class="_ComposerLayoutRoot_x"><div class="_ComposerLayoutBody_x"><div contenteditable="true" class="ProseMirror">hello</div></div></div><div class="composer-surface-chrome" style="min-height:88px;padding:12px"><textarea></textarea></div></main>',
   );
   const areas = {
     composerBg: "#123456",
@@ -234,7 +234,15 @@ test("composer focus and blur use separate fills, borders and fallback settings"
       await page.evaluate(
         script +
           "(..." +
-          JSON.stringify([theme, img, read("base.css"), "", rev]) +
+          JSON.stringify([
+            theme,
+            img,
+            read("base.css"),
+            rev === "legacy"
+              ? ""
+              : ".composer-surface-chrome, #box {--cskin-ds-community-composer-border-color:#333;--cskin-ds-community-composer-border-width:0px;--cskin-ds-community-composer-border-style:none;}",
+            rev,
+          ]) +
           ")",
       ),
       "applied",
@@ -252,6 +260,29 @@ test("composer focus and blur use separate fills, borders and fallback settings"
   await mount("focus");
   const blurred = [[0, 0, 255, 204], "rgb(255, 255, 0)"];
   const focused = [[0, 255, 0, 102], "rgb(255, 0, 0)"];
+  const edgePixel = async (expected) => {
+    const screenshot = await page
+      .locator(".composer-surface-chrome")
+      .screenshot({ animations: "disabled" });
+    const pixel = await page.evaluate(
+      async (src) => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        return [
+          ...ctx.getImageData(0, Math.floor(image.height / 2), 1, 1).data,
+        ];
+      },
+      "data:image/png;base64," + screenshot.toString("base64"),
+    );
+    assert.ok(
+      pixel.every((v, i) => Math.abs(v - expected[i]) <= 3),
+      "Rendered border: " + pixel + ", expected " + expected,
+    );
+  };
+  await edgePixel([255, 255, 0, 255]);
   await check("#box", ...blurred);
   await page.locator(".ProseMirror").focus();
   await check("#box", ...focused);
@@ -259,8 +290,10 @@ test("composer focus and blur use separate fills, borders and fallback settings"
   await page.locator("textarea").fill("draft");
   await check("#box", ...blurred);
   await check(".composer-surface-chrome", ...focused);
+  await edgePixel([255, 0, 0, 255]);
   await page.locator("#outside").focus();
   await check(".composer-surface-chrome", ...blurred);
+  await edgePixel([255, 255, 0, 255]);
   theme.areas = { composerBg: "#123456", composerBorder: "#456789" };
   theme.transparency = { composerFocusBg: 0 };
   await mount("legacy");
@@ -273,5 +306,11 @@ test("composer focus and blur use separate fills, borders and fallback settings"
     );
   }
   assert.equal(await page.locator("textarea").inputValue(), "draft");
+  assert.equal(
+    await page
+      .locator(".composer-surface-chrome")
+      .evaluate((el) => el.style.borderColor),
+    "",
+  );
   await page.evaluate(() => window.__skinLease.stop());
 });

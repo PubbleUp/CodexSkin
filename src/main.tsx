@@ -18,6 +18,13 @@ import {
   Moon,
   RefreshCw,
   RotateCcw,
+  PanelTop,
+  MessageSquare,
+  MessagesSquare,
+  SquareTerminal,
+  MousePointer2,
+  TextCursorInput,
+  Menu,
   ArrowUpRight,
   Check,
   ImagePlus,
@@ -382,11 +389,15 @@ function Preview({
             <pre className="demo-code" style={surface("code")}>
               npm run build
             </pre>
+            <p className="demo-extra">构建完成后，检查预览并保存主题。</p>
             <div className="demo-tools">
               <Copy />
               <RefreshCw />
             </div>
           </div>
+          <span className="demo-extra" style={surface("prompt")}>
+            再检查一下输入框的颜色。
+          </span>
           <footer style={composerStyle}>
             <button
               type="button"
@@ -404,6 +415,89 @@ function Preview({
         </article>
       </section>
     </div>
+  );
+}
+const zoneIcons: Record<string, typeof PanelLeft> = {
+  nav: PanelTop,
+  sidebar: PanelLeft,
+  menu: Menu,
+  prompt: MessageSquare,
+  reply: MessagesSquare,
+  composer: TextCursorInput,
+  code: SquareTerminal,
+};
+function EditorTools({
+  colors,
+  setColor,
+  jump,
+  notify,
+}: {
+  colors: Dict;
+  setColor: (key: string, value: string) => void;
+  jump: (key: string) => void;
+  notify: (text: string) => void;
+}) {
+  async function copyColor(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      notify("已复制 " + value);
+    } catch {
+      notify("复制失败，可在配色中复制色值");
+    }
+  }
+  return (
+    <>
+      <section className="work-card palette-panel">
+        <div className="work-title">
+          <Palette />
+          主题调色板<small>点色块编辑 · 点色值复制</small>
+        </div>
+        <div className="palette-grid">
+          {Object.keys(names).map((key) => {
+            const value = colorHex(colors[key]);
+            return (
+              <div key={key} className="palette-cell">
+                <label
+                  style={{ backgroundColor: value }}
+                  title={"编辑" + names[key]}
+                >
+                  <input
+                    type="color"
+                    aria-label={"快速编辑" + names[key]}
+                    value={value}
+                    onChange={(e) => setColor(key, e.currentTarget.value)}
+                  />
+                </label>
+                <button
+                  onClick={() => copyColor(value)}
+                  title={"复制" + names[key] + "色值"}
+                >
+                  <span>{names[key]}</span>
+                  <code>{value.toUpperCase()}</code>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+      <section className="work-card zone-panel">
+        <div className="work-title">
+          <MousePointer2 />
+          分区快捷导航
+        </div>
+        <div className="zone-grid">
+          {Object.keys(zones).map((key) => {
+            const Icon = zoneIcons[key];
+            return (
+              <button key={key} onClick={() => jump(key)}>
+                <Icon />
+                {zones[key]}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </>
   );
 }
 function App() {
@@ -426,6 +520,34 @@ function App() {
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
   const version = useRef(0);
+  const [originalView, baseline] = use<{
+    theme: Dict;
+    src: string;
+    palette: Dict;
+  }>({ theme: {}, src: "", palette: {} });
+  const [comparing, compare] = use(false);
+  const [destination, jump] = use<string>();
+  const formRef = useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (!destination || tab !== 1 || page !== 2) return;
+    const fields = formRef.current;
+    const target = fields?.querySelector<HTMLElement>(
+      '[data-zone="' + destination + '"]',
+    );
+    if (fields && target) {
+      fields.scrollTop +=
+        target.getBoundingClientRect().top - fields.getBoundingClientRect().top;
+      target.animate(
+        [
+          { backgroundColor: "var(--tint)" },
+          { backgroundColor: "transparent" },
+        ],
+        { duration: 850 },
+      );
+      target.focus({ preventScroll: true });
+    }
+    jump(undefined);
+  }, [destination, tab, page]);
   const [saving, setSaving] = use(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const [beforeReset, setBeforeReset] = use<Dict>();
@@ -459,7 +581,9 @@ function App() {
         await new Promise((r) => setTimeout(r, 450));
         const swatches = [
           ...Array.from(
-            document.querySelectorAll<HTMLInputElement>("input[type=color]"),
+            document.querySelectorAll<HTMLInputElement>(
+              ".editor-fields input[type=color]",
+            ),
           ),
         ].map((e) => e.value);
         const sliders = () =>
@@ -596,12 +720,39 @@ function App() {
     pick({});
     if (src)
       getPalette(src, isDark ? "dark" : "light").then((v: Dict) => {
-        if (live) pick(v);
+        if (!live) return;
+        pick(v);
+        baseline((old) =>
+          old.src === src && originalDark === isDark
+            ? { ...old, palette: v }
+            : old,
+        );
       });
     return () => {
       live = false;
     };
   }, [src, isDark]);
+  const originalDark =
+    originalView.theme.appearance === "dark" ||
+    (!["dark", "light"].includes(originalView.theme.appearance) && dark);
+  const originalColors = {
+    ...defaults(originalDark),
+    ...(originalView.src === src && originalDark === isDark
+      ? sample
+      : originalView.palette),
+    ...originalView.theme.palette,
+    ...originalView.theme.colors,
+  };
+  function setBaseColor(key: string, value: string) {
+    compare(false);
+    edit({
+      ...draft,
+      colors: {
+        ...colors,
+        [key]: value || sample[key] || defaults(isDark)[key],
+      },
+    });
+  }
   function alphaControl(key: string, name: string) {
     return {
       name,
@@ -632,6 +783,8 @@ function App() {
     ]);
     if (n !== version.current) return;
     setBeforeReset(undefined);
+    baseline({ theme: t, src: s, palette: {} });
+    compare(false);
     edit(t);
     media(s);
     file("");
@@ -657,6 +810,7 @@ function App() {
     }
     if (photoInput.current) photoInput.current.value = "";
     setBeforeReset(beforeReset ?? draft);
+    compare(false);
     edit(restored);
   }
   function navigate(i: number) {
@@ -723,6 +877,7 @@ function App() {
       await openEditor(id);
     } else {
       const s = await api("choose", { path: f });
+      compare(false);
       media(s);
       file(f);
     }
@@ -742,6 +897,8 @@ function App() {
       await reload();
       // Keep the live form mounted, including edits made while the save was in flight.
       if (t === draft && request === version.current) {
+        baseline({ theme: { ...t, id }, src, palette: sample });
+        compare(false);
         edit((current) => (current.id === t.id ? { ...current, id } : current));
         file((current) => (current === path ? "" : current));
         setBeforeReset(undefined);
@@ -1164,14 +1321,37 @@ function App() {
             </div>
             <div className="editing">
               <div>
-                <Preview theme={draft} colors={colors} src={src} />
-                <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
+                {page === 2 && (
+                  <div className="compare-row">
+                    <strong>实时预览</strong>
+                    <div>
+                      {["修改前", "修改后"].map((label, i) => (
+                        <button
+                          key={label}
+                          aria-pressed={comparing === (i === 0)}
+                          onClick={() => compare(i === 0)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <Preview
+                  theme={comparing ? originalView.theme : draft}
+                  colors={comparing ? originalColors : colors}
+                  src={comparing ? originalView.src : src}
+                />
+                {page === 5 && (
+                  <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
+                )}
                 {page === 2 && beforeReset && (
                   <div className="reset-note" role="status">
                     已恢复默认，保存后生效。
                     <button
                       className="link"
                       onClick={() => {
+                        compare(false);
                         edit(beforeReset);
                         setBeforeReset(undefined);
                       }}
@@ -1179,6 +1359,17 @@ function App() {
                       撤销恢复
                     </button>
                   </div>
+                )}
+                {page === 2 && (
+                  <EditorTools
+                    colors={colors}
+                    setColor={setBaseColor}
+                    notify={toast}
+                    jump={(key) => {
+                      section(1);
+                      jump(key);
+                    }}
+                  />
                 )}
                 {page === 5 && follow}
               </div>
@@ -1196,7 +1387,12 @@ function App() {
                         </button>
                       ))}
                     </div>
-                    <div className="editor-fields" key={tab}>
+                    <div
+                      ref={formRef}
+                      className="editor-fields"
+                      key={tab}
+                      onChangeCapture={() => compare(false)}
+                    >
                       {tab === 0 && (
                         <>
                           <Row title="外观">
@@ -1222,22 +1418,19 @@ function App() {
                               }
                               value={draft.colors?.[k] || draft.palette?.[k]}
                               fallback={colors[k]}
-                              set={(v) =>
-                                edit({
-                                  ...draft,
-                                  colors: {
-                                    ...colors,
-                                    [k]: v || sample[k] || defaults(isDark)[k],
-                                  },
-                                })
-                              }
+                              set={(v) => setBaseColor(k, v)}
                             />
                           ))}
                         </>
                       )}
                       {tab === 1 &&
                         Object.keys(zones).map((k) => (
-                          <div className="editor-zone" key={k}>
+                          <div
+                            className="editor-zone"
+                            key={k}
+                            data-zone={k}
+                            tabIndex={-1}
+                          >
                             <h4>{zones[k]}</h4>
                             {Object.entries({
                               Bg: k === "composer" ? "通用背景" : "背景",
