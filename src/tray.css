@@ -1,0 +1,117 @@
+html.popup,
+html.popup body,
+html.popup #root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--card);
+}
+.tray-shell {
+  height: 100%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  user-select: none;
+  position: relative;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+}
+.tray-shell button {
+  border: 0;
+  background: none;
+  padding: 0 12px;
+  min-height: 42px;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 11px;
+  font-weight: 500;
+  font-size: 13px;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.tray-shell button:hover,
+.tray-shell button:focus-visible {
+  background: var(--tint);
+  color: var(--green);
+}
+.tray-shell button svg {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+.tray-shell button:hover svg {
+  color: inherit;
+}
+.tray-shell.context button:first-child svg:last-child {
+  margin-left: auto;
+  width: 14px;
+}
+.tray-shell.context button:last-child:hover {
+  color: #d0534d;
+  background: #d0534d15;
+}
+.tray-shell hr {
+  margin: 4px 9px;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.quick-brand {
+  display: flex;
+  padding: 4px 9px;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  letter-spacing: -0.25px;
+}
+.quick-brand span {
+  margin-left: auto;
+  border-radius: 12px;
+  padding: 3px 9px;
+  color: var(--muted);
+  background: var(--nav);
+  font-size: 11px;
+}
+.quick-brand span.connected {
+  background: var(--tint);
+  color: var(--green);
+}
+.tray-shell .current {
+  background: linear-gradient(110deg, var(--tint), var(--nav));
+  height: 64px;
+  text-align: left;
+  justify-content: space-between;
+  margin: 6px 0;
+  padding: 8px 15px;
+  border-radius: 12px;
+}
+.current div {
+  min-width: 0;
+}
+.current strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  color: var(--green);
+}
+.current small {
+  font-size: 11px;
+}
+.tray-shell .toggle {
+  margin-left: auto;
+  scale: 0.9;
+}
+.quick-error {
+  position: absolute;
+  inset: auto 10px 12px;
+  padding: 10px;
+  background: var(--ink);
+  color: var(--card);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}

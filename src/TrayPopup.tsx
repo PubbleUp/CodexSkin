@@ -1,0 +1,181 @@
+import React, { useState, useEffect, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  ArrowUpRight,
+  Power,
+  SunMoon,
+  Plug,
+  PanelTop,
+  Palette,
+  ChevronRight,
+} from "lucide-react";
+import "./tray.css";
+type Prefs = {
+  enabled: boolean;
+  follow: boolean;
+  takeover: boolean;
+  day: string;
+  night: string;
+  selected: string;
+  appearance: string;
+};
+type Overview = {
+  prefs: Prefs;
+  themes: { id: string; name: string }[];
+  dark: boolean;
+};
+type Status = { total: number; applied: number; dark: boolean };
+const call = <T,>(action: string, data: object = {}) =>
+  invoke<T>("api", { action, data });
+const act = (key: string) => call("tray_action", { key });
+const options = [
+  ["enabled", "启用皮肤", Palette],
+  ["follow", "跟随系统明暗", SunMoon],
+  ["takeover", "自动接管", Plug],
+] as const;
+export function TrayPopup() {
+  const [menu, setMenu] = useState(false),
+    [model, setModel] = useState<Overview>(),
+    [status, setStatus] = useState<Status>(),
+    [err, error] = useState(""),
+    [pending, busy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    document.documentElement.classList.add("popup");
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") void act("hide");
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("contextmenu", (e) => e.preventDefault());
+    const refresh = async (shown = false) => {
+      const info = await call<{ menu: boolean; smoke: boolean }>("popup");
+      setMenu(info.menu);
+      error("");
+      const data = await call<Overview>("overview");
+      setModel(data);
+      if (shown && info.smoke)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const el = root.current;
+            if (el?.dataset.menu === String(info.menu))
+              void call("tray_rendered", {
+                menu: info.menu,
+                text: el.innerText,
+                overflow: el.scrollHeight - el.clientHeight,
+              });
+          }),
+        );
+    };
+    const subscriptions = [
+      listen<boolean>("popup-refresh", (e) => {
+        setMenu(e.payload);
+        void refresh(true);
+      }),
+      listen<Status>("status", (e) => setStatus(e.payload)),
+      listen<Prefs>("prefs-changed", (e) =>
+        setModel((v) => (v ? { ...v, prefs: e.payload } : v)),
+      ),
+    ];
+    void refresh();
+    return () => {
+      window.removeEventListener("keydown", key);
+      subscriptions.forEach((p) => p.then((f) => f()));
+    };
+  }, []);
+  const prefs = model?.prefs,
+    dark = status?.dark ?? model?.dark;
+  useEffect(() => {
+    document.documentElement.dataset.mode =
+      prefs?.appearance === "auto"
+        ? dark
+          ? "dark"
+          : "light"
+        : prefs?.appearance;
+  }, [dark, prefs?.appearance]);
+  if (!prefs) return null;
+  const id = prefs.follow ? (dark ? prefs.night : prefs.day) : prefs.selected;
+  const current = model?.themes.find((t) => t.id === id)?.name;
+  const switchPref = async (key: (typeof options)[number][0]) => {
+    busy(true);
+    error("");
+    try {
+      await call("prefs", { [key]: !prefs[key] });
+      setStatus(
+        await call<Status>(
+          key === "enabled" && !prefs.enabled ? "apply" : "check",
+        ),
+      );
+    } catch (e) {
+      error(String(e));
+    } finally {
+      busy(false);
+    }
+  };
+  const active = prefs.enabled && !!status?.applied;
+  return (
+    <div
+      ref={root}
+      data-menu={menu}
+      className={"tray-shell " + (menu ? "context" : "quick")}
+    >
+      {menu ? (
+        <>
+          <button onClick={() => act("open")}>
+            <PanelTop />
+            打开主界面
+            <ArrowUpRight />
+          </button>
+          <hr />
+          <button onClick={() => act("exit")}>
+            <Power />
+            恢复外观并退出
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="quick-brand">
+            <img width="27" height="27" src="/logo.svg" />
+            <b>Codex Skin</b>
+            <span className={active ? "connected" : ""}>
+              {!prefs.enabled
+                ? "已关闭"
+                : active
+                  ? `${status?.applied} 个窗口生效`
+                  : "等待连接"}
+            </span>
+          </div>
+          <button className="current" onClick={() => act("open")}>
+            <div>
+              <small>
+                {prefs.follow ? (dark ? "夜间主题" : "日间主题") : "当前主题"}
+              </small>
+              <strong>{current}</strong>
+            </div>
+            <ChevronRight />
+          </button>
+          {options.map(([key, label, Icon]) => (
+            <button
+              key={key}
+              role="switch"
+              aria-checked={prefs[key]}
+              disabled={pending}
+              onClick={() => switchPref(key)}
+            >
+              <Icon />
+              {label}
+              <span className={"toggle " + (prefs[key] ? "active" : "")}>
+                <i />
+              </span>
+            </button>
+          ))}
+          {err && (
+            <div className="quick-error" onClick={() => error("")}>
+              {err}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
