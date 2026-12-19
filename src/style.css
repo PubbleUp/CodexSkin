@@ -631,6 +631,17 @@ h4 {
   }
 }
 
+.reset-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--green);
+  font-size: 13px;
+}
 .alpha-row {
   display: flex;
   align-items: center;

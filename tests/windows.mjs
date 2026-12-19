@@ -34,7 +34,7 @@ try {
         },
       },
     );
-    const timeout = setTimeout(() => proc.kill(), 18000);
+    const timeout = setTimeout(() => proc.kill(), 45000);
     const [code] = await once(proc, "exit");
     clearTimeout(timeout);
     if (existsSync(join(dir, "failure.txt")))
@@ -84,6 +84,10 @@ try {
       });
       assert.equal(record.areaAlpha.我的消息背景透明度, 27);
       assert.equal(record.areaAlpha.助手回复背景透明度, 63);
+      assert.equal(record.resetCheck.restored.助手回复背景透明度, 44);
+      assert.equal(record.resetCheck.restored.我的消息背景透明度, 44);
+      assert.equal(record.resetCheck.persisted, 63);
+      assert.deepEqual(record.resetCheck.undone, record.areaAlpha);
       assert.equal(record.areaAlpha.弹出菜单选中透明度, 100);
     }
     assert.equal(record.swatches[0], "#edf4f0");

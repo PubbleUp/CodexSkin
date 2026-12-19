@@ -17,6 +17,7 @@ import {
   Sun,
   Moon,
   RefreshCw,
+  RotateCcw,
   ArrowUpRight,
   Check,
   ImagePlus,
@@ -398,6 +399,8 @@ function App() {
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
   const version = useRef(0);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const [beforeReset, setBeforeReset] = use<Dict>();
   async function reload() {
     const data = await api<Model>("overview");
     model(data);
@@ -458,8 +461,27 @@ function App() {
           };
           await api("save", { id, config });
         }
+        let resetCheck;
+        if (previous) {
+          const findButton = (text: string) =>
+            Array.from(document.querySelectorAll("button")).find(
+              (el) => el.textContent?.trim() === text,
+            )!;
+          findButton("恢复默认").click();
+          await new Promise((r) => setTimeout(r, 250));
+          const restored = sliders();
+          const stored = await api("load", { id: saved.prefs.selected });
+          findButton("撤销恢复").click();
+          await new Promise((r) => setTimeout(r, 140));
+          resetCheck = {
+            restored,
+            persisted: stored.transparency.replyBg,
+            undone: sliders(),
+          };
+        }
         const original = await api("load", { id: "mist-day" });
         await api("ready", {
+          resetCheck,
           baseAlpha,
           areaAlpha,
           originalAlpha: original.transparency ?? {},
@@ -545,11 +567,33 @@ function App() {
       api("media", { id }),
     ]);
     if (n !== version.current) return;
+    setBeforeReset(undefined);
     edit(t);
     media(s);
     file("");
     section(0);
     go(to);
+  }
+  async function resetEditor() {
+    const request = version.current;
+    const original = await api("editor_defaults", { id: draft.id });
+    if (request !== version.current) return;
+    const restored = { ...draft };
+    for (const key of [
+      "appearance",
+      "colors",
+      "palette",
+      "areas",
+      "transparency",
+      "companion",
+      ...Object.keys(labels).filter((key) => key !== "name"),
+    ]) {
+      if (Object.hasOwn(original, key)) restored[key] = original[key];
+      else delete restored[key];
+    }
+    if (photoInput.current) photoInput.current.value = "";
+    setBeforeReset(beforeReset ?? draft);
+    edit(restored);
   }
   function navigate(i: number) {
     search("");
@@ -1012,6 +1056,15 @@ function App() {
                 <ImagePlus />
                 更换壁纸
               </button>
+              {page === 2 && (
+                <button
+                  onClick={resetEditor}
+                  title="恢复当前主题的配色、分区、透明度、文案和照片，保留主题名称与壁纸"
+                >
+                  <RotateCcw />
+                  恢复默认
+                </button>
+              )}
               <button onClick={() => persist()}>
                 {themes.find((t) => t.id === draft.id)?.builtin
                   ? "另存副本"
@@ -1025,6 +1078,20 @@ function App() {
               <div>
                 <Preview theme={draft} colors={colors} src={src} />
                 <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
+                {page === 2 && beforeReset && (
+                  <div className="reset-note" role="status">
+                    已恢复默认，保存后生效。
+                    <button
+                      className="link"
+                      onClick={() => {
+                        edit(beforeReset);
+                        setBeforeReset(undefined);
+                      }}
+                    >
+                      撤销恢复
+                    </button>
+                  </div>
+                )}
                 {page === 5 && follow}
               </div>
               <div className="box form">
@@ -1141,6 +1208,7 @@ function App() {
                       <>
                         <h4>输入框旁照片</h4>
                         <input
+                          ref={photoInput}
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif"
                           onChange={(e) => {

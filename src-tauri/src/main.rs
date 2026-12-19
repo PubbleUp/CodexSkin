@@ -349,6 +349,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             json!(true)
         }
         "load" => return Ok(serde_json::to_value(load()?.config)?),
+        "editor_defaults" => return Ok(serde_json::to_value(library::editor_defaults(&load()?)?)?),
         "choose" => {
             let tmp = tempfile::tempdir_in(dir)?;
             let file =
@@ -377,25 +378,31 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         "save" => {
             let mut config: settings::DreamSkinThemeConfig =
                 serde_json::from_value(v["config"].clone())?;
-            if id.is_empty() || builtin(id) || v["copy"] == true {
-                config.id = fresh()
+            let source = if id.is_empty() { None } else { Some(load()?) };
+            let defaults = match &source {
+                Some(_) if v["copy"] == true => config.clone(),
+                Some(theme) => library::editor_defaults(theme)?,
+                None => config.clone(),
+            };
+            config.id = if id.is_empty() || builtin(id) || v["copy"] == true {
+                fresh()
             } else {
-                load()?;
-                config.id = id.to_string()
+                id.to_string()
             };
             let image_path = if !path.as_os_str().is_empty() {
                 path.to_string_lossy().into_owned()
             } else {
-                load()?.image_path
+                source.context("请选择壁纸")?.image_path
             };
             json!(
-                library::save_dream_skin_theme(
+                library::save_with_defaults(
                     dir,
                     &library::DreamSkinThemeDraft {
                         config,
                         image_path,
                         builtin: false
-                    }
+                    },
+                    Some(&defaults)
                 )?
                 .id
             )
