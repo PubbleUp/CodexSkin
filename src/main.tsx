@@ -130,6 +130,9 @@ const defaults = (dark: boolean) =>
     ]),
   );
 function colorHex(c: string) {
+  if (/^#[\da-f]{6}([\da-f]{2})?$/i.test(c)) return c.slice(0, 7);
+  if (/^#[\da-f]{3,4}$/i.test(c))
+    return "#" + [...c.slice(1, 4)].map((v) => v + v).join("");
   const ctx = document.createElement("canvas").getContext("2d")!;
   ctx.fillStyle = "#aabbcc";
   ctx.fillStyle = c;
@@ -187,36 +190,110 @@ function Art({ id, rev = 0 }: { id: string; rev?: number }) {
     <img className="thumb" alt="" src={src} />
   ) : null;
 }
+// A separate override preserves both inherited colors and existing alpha-bearing themes.
+function transparency(theme: Dict, key: string): number {
+  const override = theme.transparency?.[key];
+  if (Number.isFinite(override)) return Math.max(0, Math.min(100, override));
+  const area = key.endsWith("Bg");
+  const color = area ? theme.areas?.[key] : theme.colors?.[key];
+  if (!area && Number.isFinite(theme.userTransparency))
+    return theme.userTransparency;
+  if (
+    typeof color === "string" &&
+    /^#(?:[\da-f]{4}|[\da-f]{8})$/i.test(color)
+  ) {
+    const a = color.length === 5 ? color.slice(-1).repeat(2) : color.slice(-2);
+    return Math.round(100 * (1 - parseInt(a, 16) / 255));
+  }
+  if (area) {
+    if (color || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
+      return 0;
+    return transparency(
+      theme,
+      key === "replyBg"
+        ? "background"
+        : key === "codeBg"
+          ? "panelAlt"
+          : "panel",
+    );
+  }
+  const rgba =
+    typeof color === "string" && color.match(/^rgba\([^)]*,\s*([\d.]+)\s*\)$/i);
+  if (rgba) return Math.round(100 * (1 - Number(rgba[1])));
+  return key === "panel" ? 30 : transparency(theme, "panel");
+}
+function paint(theme: Dict, key: string, source: string) {
+  return (
+    colorHex(source) +
+    Math.round((255 * (100 - transparency(theme, key))) / 100)
+      .toString(16)
+      .padStart(2, "0")
+  );
+}
 function Swatch({
   label,
   value,
   fallback,
   set,
+  alpha,
 }: {
   label: string;
   value?: string;
   fallback: string;
-  set: (c: string) => void;
+  set: (s: string) => void;
+  alpha?: {
+    name: string;
+    percent: number;
+    changed: boolean;
+    set: (n?: number) => void;
+  };
 }) {
   const c = value || fallback;
   return (
-    <label className="swatch">
-      <span>{label}</span>
-      <input
-        type="color"
-        title={c}
-        value={colorHex(c)}
-        onChange={(e) => set(e.target.value)}
-      />
-      <input
-        value={value || ""}
-        placeholder={c}
-        onChange={(e) => set(e.target.value)}
-      />
-      <button title="恢复默认" onClick={() => set("")}>
-        ↺
-      </button>
-    </label>
+    <div>
+      <div className="swatch">
+        <span>{label}</span>
+        <input
+          type="color"
+          aria-label={label + "颜色"}
+          title={c}
+          value={colorHex(c)}
+          onChange={(e) => set(e.target.value)}
+        />
+        <input
+          aria-label={label + "色值"}
+          value={value || ""}
+          placeholder={c}
+          onChange={(e) => set(e.target.value)}
+        />
+        <button title="恢复默认颜色" onClick={() => set("")}>
+          ↺
+        </button>
+      </div>
+      {alpha && (
+        <div className="alpha-row">
+          <span>透明度</span>
+          <input
+            type="range"
+            aria-label={alpha.name + "透明度"}
+            min={0}
+            max={100}
+            step={1}
+            value={alpha.percent}
+            onChange={(e) => alpha.set(e.currentTarget.valueAsNumber)}
+          />
+          <output>{alpha.percent}%</output>
+          <button
+            disabled={!alpha.changed}
+            title="恢复默认透明度"
+            aria-label={"恢复" + alpha.name + "默认透明度"}
+            onClick={() => alpha.set()}
+          >
+            ↺
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 function Preview({
@@ -232,9 +309,16 @@ function Preview({
     area = t.areas || {};
   const surface = (zone: string) => ({
     color: area[zone + "Text"] || c.text,
-    background:
+    background: paint(
+      t,
+      zone + "Bg",
       area[zone + "Bg"] ||
-      `color-mix(in srgb,${zone === "reply" ? c.background : c.panel} ${100 - (t.userTransparency ?? 30)}%,transparent)`,
+        (zone === "reply"
+          ? c.background
+          : zone === "code"
+            ? c.panelAlt
+            : c.panel),
+    ),
     borderColor: area[zone + "Border"] || c.line,
   });
   const style = {
@@ -262,18 +346,30 @@ function Preview({
           <p>项目</p>
           <div
             style={{
-              background:
+              background: paint(
+                t,
+                "sidebarSelectedBg",
                 area.sidebarSelectedBg ||
-                `color-mix(in srgb,${c.accent} 12%,${c.panel})`,
+                  `color-mix(in srgb,${c.accent} 12%,${c.panel})`,
+              ),
             }}
           >
             设计工作台
           </div>
           <p>探索灵感</p>
         </aside>
-        <article>
+        <article style={{ background: paint(t, "background", c.background) }}>
           <span style={surface("prompt")}>为我整理今天的任务</span>
-          <p style={surface("reply")}>好的，从最重要的一件事开始。</p>
+          <div className="demo-reply" style={surface("reply")}>
+            <p>好的，从最重要的一件事开始。</p>
+            <pre className="demo-code" style={surface("code")}>
+              npm run build
+            </pre>
+            <div className="demo-tools">
+              <Copy />
+              <RefreshCw />
+            </div>
+          </div>
           <footer style={surface("composer")}>
             询问 Codex… <ArrowUp size={19} style={{ background: c.accent }} />
           </footer>
@@ -335,7 +431,38 @@ function App() {
             document.querySelectorAll<HTMLInputElement>("input[type=color]"),
           ),
         ].map((e) => e.value);
+        const sliders = () =>
+          Object.fromEntries(
+            Array.from(
+              document.querySelectorAll<HTMLInputElement>(".alpha-row input"),
+              (input) => [
+                input.getAttribute("aria-label")!,
+                input.valueAsNumber,
+              ],
+            ),
+          );
+        const baseAlpha = sliders();
+        section(1);
+        await new Promise((r) => setTimeout(r, 140));
+        const areaAlpha = sliders();
+        if (!previous) {
+          const id = saved.prefs.selected;
+          const config = await api("load", { id });
+          config.transparency = {
+            background: 12,
+            panel: 0,
+            panelAlt: 94,
+            promptBg: 27,
+            replyBg: 63,
+            menuSelectedBg: 100,
+          };
+          await api("save", { id, config });
+        }
+        const original = await api("load", { id: "mist-day" });
         await api("ready", {
+          baseAlpha,
+          areaAlpha,
+          originalAlpha: original.transparency ?? {},
           previous,
           view,
           swatches,
@@ -389,6 +516,18 @@ function App() {
       live = false;
     };
   }, [src, isDark]);
+  function alphaControl(key: string, name: string) {
+    return {
+      name,
+      percent: transparency(draft, key),
+      changed: draft.transparency?.[key] != null,
+      set: (value?: number) =>
+        edit({
+          ...draft,
+          transparency: { ...draft.transparency, [key]: value },
+        }),
+    };
+  }
   async function settings(delta: Dict, manual = false) {
     await api("prefs", delta);
     await reload();
@@ -920,6 +1059,11 @@ function App() {
                           <Swatch
                             key={k}
                             label={names[k]}
+                            alpha={
+                              ["background", "panel", "panelAlt"].includes(k)
+                                ? alphaControl(k, names[k])
+                                : undefined
+                            }
                             value={draft.colors?.[k] || draft.palette?.[k]}
                             fallback={colors[k]}
                             set={(v) =>
@@ -951,6 +1095,11 @@ function App() {
                               key={key}
                               label={label}
                               value={area[k + key]}
+                              alpha={
+                                key.endsWith("Bg")
+                                  ? alphaControl(k + key, zones[k] + label)
+                                  : undefined
+                              }
                               fallback={
                                 key === "Text"
                                   ? colors.text
@@ -959,7 +1108,9 @@ function App() {
                                     : key === "Bg"
                                       ? k === "reply"
                                         ? colors.background
-                                        : colors.panel
+                                        : k === "code"
+                                          ? colors.panelAlt
+                                          : colors.panel
                                       : colorHex(
                                           `color-mix(in srgb,${colors.accent} ${key === "HoverBg" ? 9 : 12}%,${colors.panel})`,
                                         )

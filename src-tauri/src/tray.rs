@@ -38,9 +38,9 @@ fn present(app: &AppHandle, menu: bool, point: PhysicalPosition<f64>) -> tauri::
     let scale = monitor.scale_factor();
     let px = |n: f64| (n * scale).round() as i32;
     let (width, height) = if menu {
-        (px(228.), px(114.))
+        (px(170.), px(76.))
     } else {
-        (px(312.), px(290.))
+        (px(278.), px(248.))
     };
     let left = work.position.x + px(8.);
     let top = work.position.y + px(8.);

@@ -62,7 +62,27 @@ export function TrayPopup() {
               void call("tray_rendered", {
                 menu: info.menu,
                 text: el.innerText,
-                overflow: el.scrollHeight - el.clientHeight,
+                overflow: Math.max(
+                  el.scrollHeight - el.clientHeight,
+                  el.scrollWidth - el.clientWidth,
+                ),
+                size: [el.clientWidth + 2, el.clientHeight + 2],
+                switches: Array.from(
+                  el.querySelectorAll(".toggle"),
+                  (track) => {
+                    const r = track.getBoundingClientRect();
+                    const dot = track
+                      .querySelector("i")!
+                      .getBoundingClientRect();
+                    return [
+                      dot.top - r.top,
+                      r.bottom - dot.bottom,
+                      track.classList.contains("active")
+                        ? r.right - dot.right
+                        : dot.left - r.left,
+                    ];
+                  },
+                ),
               });
           }),
         );

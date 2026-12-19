@@ -49,6 +49,21 @@ try {
     );
     assert.equal(quick.overflow, 0);
     assert.equal(menu.overflow, 0);
+    for (const [panel, width, height] of [
+      [quick, 278, 248],
+      [menu, 170, 76],
+    ]) {
+      assert(
+        Math.abs(panel.size[0] - width) <= 1 &&
+          Math.abs(panel.size[1] - height) <= 1,
+      );
+    }
+    assert.equal(quick.switches.length, 3);
+    for (const gaps of quick.switches)
+      assert(
+        gaps.every((v) => Math.abs(v - 3) < 0.6),
+        String(gaps),
+      );
     console.log("Tray panel, context menu, double click and startup passed", i);
     const record = JSON.parse(readFileSync(marker, "utf8"));
     console.log(record);
@@ -58,6 +73,19 @@ try {
     assert.equal(record.prefs.enabled, !i);
     assert.equal(record.themes, 3);
     assert.equal(record.swatches.length, 10);
+    assert.equal(Object.keys(record.baseAlpha).length, 3);
+    assert.equal(Object.keys(record.areaAlpha).length, 13);
+    assert.deepEqual(record.originalAlpha, {});
+    if (i) {
+      assert.deepEqual(record.baseAlpha, {
+        背景透明度: 12,
+        面板透明度: 0,
+        次级面板透明度: 94,
+      });
+      assert.equal(record.areaAlpha.我的消息背景透明度, 27);
+      assert.equal(record.areaAlpha.助手回复背景透明度, 63);
+      assert.equal(record.areaAlpha.弹出菜单选中透明度, 100);
+    }
     assert.equal(record.swatches[0], "#edf4f0");
     assert(record.view.includes(i ? "隔离测试主题" : "我的主题"));
   }

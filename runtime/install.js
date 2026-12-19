@@ -19,17 +19,19 @@ html[data-cskin-art-wide=true] body::before{pointer-events:none!important;conten
 html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
 main[data-cskin-video-host]::before{background-image:none!important}
 main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
-${codexPlusSkinAreaCss(area)}
+${codexPlusSkinAreaCss(area,theme.transparency)}
 `;
-for(const [name,selector] of [...codexPlusSkinAreas.map(([name,,sel])=>[name,sel]),['code','pre, [data-code-block]'],['menu','[role=menu], [role=listbox]']]){
+for(const [name,selector] of [...codexPlusSkinAreas.map(([name,,sel])=>[name,sel]),['code','pre:not([data-code-block] *), [data-code-block]'],['menu','[role=menu], [role=listbox]']]){
  const base=`html[data-cskin-skin] :is(${selector})`;
  for(const [key,prop] of [['Border','border-color'],['Bg','background-color'],['Text','color']]){
- const c=codexPlusSkinAreaColor(area[name+key]);if(c&&(key==='Border'||['code','menu'].includes(name))) css+=`${base}{${prop}:${c}!important}`;
+ const c=key==="Bg"?areaBackground(area,theme.transparency,name+key):codexPlusSkinAreaColor(area[name+key]);if(c&&(key==='Border'||['code','menu'].includes(name))) css+=`${base}{${prop}:${c}!important}`;
  }
+ if(name==='code'&&areaBackground(area,theme.transparency,'codeBg')) css+=`${base} :is(pre,code){background:transparent!important}`;
  if(['menu','sidebar','nav'].includes(name)){
  const item=base+' :is([role=menuitem],[role=option],button,[data-app-action-sidebar-thread-row],.sidebar-item)';
  for(const [suffix,state,pct] of [['HoverBg',':hover',9],['SelectedBg',':is([aria-selected=true],[aria-current=page],[data-app-action-sidebar-thread-active=true],[data-state=checked])',12]]){
- const c=codexPlusSkinAreaColor(area[name+suffix])||`color-mix(in srgb,${accent} ${pct}%,${panel})`;
+ const tint=`color-mix(in srgb,${accent} ${pct}%,${panel})`;
+ const c=areaBackground(area,theme.transparency,name+suffix,tint)||tint;
  css+=`${item}${state}{background:${c}!important;transition:background-color 0s!important}`;
  }
  }
