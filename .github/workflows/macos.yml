@@ -39,9 +39,7 @@ jobs:
           image=("$bundle"/dmg/*.dmg)
           test "${#image[@]}" -eq 1
           hdiutil verify "${image[0]}"
-          app="$bundle/macos/Codex Skin.app/Contents"
-          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
-          bin="$app/MacOS/$exe"
+          bin="src-tauri/target/$TARGET/release/codex-skin"
           test -x "$bin"
           test "$(lipo -archs "$bin")" = "$CPU"
           version=$(node -p "require('./package.json').version")
@@ -53,3 +51,10 @@ jobs:
           name: CodexSkin-${{ matrix.target }}
           path: dist-release/*.dmg
           if-no-files-found: error
+      - name: Keep DMG for diagnostics
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          retention-days: 1
