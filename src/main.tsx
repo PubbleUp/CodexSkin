@@ -318,6 +318,9 @@ function App() {
     };
     window.addEventListener("unhandledrejection", handler);
     const un = listen<Dict>("status", (e) => report(e.payload));
+    const unPrefs = listen<Dict>("prefs-changed", (e) =>
+      model((prev) => (prev ? { ...prev, prefs: e.payload } : prev)),
+    );
     reload().then(async (data) => {
       await check();
       if (data.smoke) {
@@ -344,6 +347,7 @@ function App() {
     });
     return () => {
       un.then((f) => f());
+      unPrefs.then((f) => f());
       window.removeEventListener("unhandledrejection", handler);
     };
   }, []);
@@ -386,7 +390,7 @@ function App() {
     };
   }, [src, isDark]);
   async function settings(delta: Dict, manual = false) {
-    await api("prefs", { ...p, ...delta });
+    await api("prefs", delta);
     await reload();
     await check(manual);
   }
@@ -549,7 +553,7 @@ function App() {
     );
   async function install(t: Dict) {
     await task("下载并校验主题…", async () => {
-      const id = await api("install", { source, id: t.id });
+      await api("install", { source, id: t.id });
       await reload();
       remote((c) => ({
         ...c,
@@ -568,28 +572,27 @@ function App() {
         },
       }));
       preview(undefined);
-      toast("已安装，可在我的主题中编辑");
-      await apply(id);
+      tick((v) => v + 1);
+      toast("已安装，请到「我的主题」中应用");
     });
   }
   function remoteButton(t: Dict) {
     const key = t.themeId || t.id,
       installed = t.installed && themes.some((v) => v.id === key);
+    const done = installed && !t.updateAvailable;
     return (
       <button
-        className="primary"
-        disabled={!!busy || t.applyCompatible === false}
-        onClick={() =>
-          installed && !t.updateAvailable ? apply(key) : install(t)
-        }
+        className={done ? "" : "primary"}
+        disabled={!!busy || done || t.applyCompatible === false}
+        onClick={() => install(t)}
       >
         {t.applyCompatible === false
           ? "仅预览"
-          : installed
-            ? t.updateAvailable
-              ? "更新并应用"
-              : "应用"
-            : "安装并应用"}
+          : done
+            ? "已安装"
+            : installed
+              ? "更新"
+              : "安装"}
       </button>
     );
   }
@@ -1277,6 +1280,12 @@ function App() {
                 }}
               />
             </Row>
+            <Row
+              title="静默启动"
+              desc="开机自启动时仅在托盘常驻，不打开主界面。手动启动仍会显示主界面。"
+            >
+              <Toggle on={p.silent} set={(silent) => settings({ silent })} />
+            </Row>
             <Row title="最小化到托盘">
               <Toggle
                 on={p.minimize}
@@ -1357,4 +1366,7 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+import { TrayPopup } from "./TrayPopup";
+createRoot(document.getElementById("root")!).render(
+  location.search.includes("tray=1") ? <TrayPopup /> : <App />,
+);

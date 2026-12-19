@@ -64,11 +64,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{
-    AppHandle, Emitter, Manager,
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, tray::TrayIconBuilder};
 use tauri_plugin_autostart::ManagerExt;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -81,6 +77,7 @@ struct Prefs {
     port: u16,
     takeover: bool,
     minimize: bool,
+    silent: bool,
     executable: String,
     appearance: String,
     updates: String,
@@ -96,6 +93,7 @@ impl Default for Prefs {
             port: 9229,
             takeover: true,
             minimize: false,
+            silent: true,
             executable: String::new(),
             appearance: "auto".into(),
             updates: String::new(),
@@ -113,6 +111,7 @@ impl Prefs {
         }
     }
 }
+mod tray;
 struct Store {
     dir: PathBuf,
     prefs: Mutex<Prefs>,
@@ -291,7 +290,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     let load = || library::load_stored_dream_skin_theme(dir, id);
     let _lock = if matches!(
         action,
-        "save" | "import" | "install" | "delete" | "plus" | "prefs"
+        "save" | "import" | "install" | "delete" | "plus" | "prefs" | "thumbnail"
     ) {
         Some(state.mutate.lock().await)
     } else {
@@ -299,6 +298,28 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
+        "popup" => {
+            let popup = app.state::<tray::Popup>();
+            return Ok(
+                json!({"menu":popup.menu.load(Ordering::Relaxed),"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some()}),
+            );
+        }
+        "tray_action" => {
+            tray::hide(app);
+            tray_action(app, v["key"].as_str().unwrap_or_default());
+            return Ok(Value::Null);
+        }
+        "tray_rendered" if state.isolated => {
+            settings::atomic_write(
+                &dir.join(if v["menu"] == true {
+                    "menu.json"
+                } else {
+                    "quick.json"
+                }),
+                &serde_json::to_vec(&v)?,
+            )?;
+            return Ok(Value::Null);
+        }
         "overview" => {
             return Ok(
                 json!({"themes":list(dir)?,"prefs":pref,"dark":system_dark(app),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
@@ -313,13 +334,18 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 .await);
         }
         "prefs" => {
-            let p: Prefs = serde_json::from_value(v.clone())?;
+            let mut patch = serde_json::to_value(&pref)?;
+            for (key, value) in v.as_object().context("设置应为对象")? {
+                patch[key] = value.clone()
+            }
+            let p: Prefs = serde_json::from_value(patch)?;
             ensure!(p.port >= 1024, "端口范围 1024–65535");
             for key in [&p.day, &p.night, &p.selected] {
                 library::load_stored_dream_skin_theme(dir, key)?;
             }
             settings::atomic_write(&dir.join("settings.json"), &serde_json::to_vec_pretty(&p)?)?;
-            *state.prefs.lock().unwrap() = p;
+            *state.prefs.lock().unwrap() = p.clone();
+            let _ = app.emit("prefs-changed", &p);
             json!(true)
         }
         "load" => return Ok(serde_json::to_value(load()?.config)?),
@@ -410,7 +436,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                     .context("市场条目不存在")?;
                 dream_skin_market::install_market_theme(dir, t).await?
             };
-            json!(item.id)
+            // Installing only changes the library: never request activation or a live reload.
+            return Ok(json!(item.id));
         }
         "release" => {
             let repo = pref.updates.trim();
@@ -479,8 +506,20 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         "smoke" if state.isolated => {
             ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
+            let window = app.get_webview_window("main").context("主窗口缺失")?;
+            let launched_silently = std::env::args().any(|a| a == "--background") && pref.silent;
+            ensure!(
+                window.is_visible()? != launched_silently,
+                "静默启动状态不符"
+            );
+            if launched_silently {
+                show(app);
+            }
+            tokio::time::sleep(Duration::from_millis(140)).await;
             verify_resident_window(app).await?;
+            tray::verify(app, dir).await?;
             let mut saved = pref.clone();
+            saved.silent = false;
             let previous = saved.selected.starts_with("skin-");
             if previous {
                 let theme = library::load_stored_dream_skin_theme(dir, &saved.selected)?;
@@ -528,11 +567,16 @@ async fn api(
     action: String,
     data: Value,
 ) -> Result<Value, String> {
-    handle(&app, &state, &action, data)
-        .await
-        .map_err(|e| format!("{e:#}"))
+    let result = handle(&app, &state, &action, data).await;
+    if state.isolated
+        && let Err(e) = &result
+    {
+        let _ = fs::write(state.dir.join("failure.txt"), format!("{action}: {e:#}"));
+    }
+    result.map_err(|e| format!("{e:#}"))
 }
 fn show(app: &AppHandle) {
+    tray::hide(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -558,37 +602,6 @@ fn tray_action(app: &AppHandle, action: &str) {
         "exit" => quit(app),
         _ => {}
     }
-}
-
-fn install_tray(app: &tauri::App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "打开 Codex Skin", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "恢复外观并退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &exit])?;
-    let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(
-            app.default_window_icon()
-                .expect("missing application icon")
-                .clone(),
-        )
-        .tooltip("Codex Skin")
-        .menu(&menu)
-        .show_menu_on_left_click(cfg!(target_os = "macos"))
-        .on_menu_event(|a, e| tray_action(a, e.id.as_ref()));
-    #[cfg(windows)]
-    let tray = tray.on_tray_icon_event(|t, e| {
-        if matches!(
-            e,
-            tauri::tray::TrayIconEvent::Click {
-                button: tauri::tray::MouseButton::Left,
-                button_state: tauri::tray::MouseButtonState::Up,
-                ..
-            }
-        ) {
-            tray_action(t.app_handle(), "open");
-        }
-    });
-    tray.build(app)?;
-    Ok(())
 }
 
 async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
@@ -618,17 +631,22 @@ fn main() {
     let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
     if isolated.is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|a, _, _| show(a)));
+        builder = builder.plugin(tauri_plugin_single_instance::init(|a, args, _| {
+            if !args.iter().any(|arg| arg == "--background") {
+                show(a)
+            }
+        }));
     }
     builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build()).invoke_handler(tauri::generate_handler![api]).setup(move|app|{
  let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
- install_tray(app)?;
- let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background"){show(&a)}
+ tray::install(app)?;
+ let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
  tauri::async_runtime::spawn(async move{let s=a.state::<Store>();loop{let report=s.monitor.lock().await.sync(&a,&s,false,false).await;let _=a.emit("status",report);tokio::select!{_=tokio::time::sleep(Duration::from_secs(5))=>{},_=s.wake.notified()=>{}}}});Ok(())
  })
  .on_window_event(|w,event|{
     match event {
+        tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{if std::env::var_os("CODEX_SKIN_SMOKE").is_none() || !w.state::<Store>().isolated {let _=w.hide();}}
         tauri::WindowEvent::CloseRequested {api,..}=>{
             api.prevent_close();
             let _=w.hide();

@@ -17,6 +17,22 @@
         "minWidth": 940,
         "minHeight": 660,
         "visible": false
+      },
+      {
+        "label": "tray",
+        "url": "index.html?tray=1",
+        "title": "Codex Skin · 托盘",
+        "width": 312,
+        "height": 290,
+        "decorations": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "shadow": true
       }
     ],
     "security": {
@@ -30,6 +46,11 @@
             "dialog:allow-save",
             "dialog:allow-confirm"
           ]
+        },
+        {
+          "identifier": "tray",
+          "windows": ["tray"],
+          "permissions": ["core:default"]
         }
       ],
       "csp": "default-src 'self';connect-src 'self' ipc: http://ipc.localhost;img-src 'self' data: blob: https://api.dreamskin.cc https://raw.githubusercontent.com;media-src 'self' blob: data:;style-src 'self' 'unsafe-inline'"
@@ -47,6 +68,8 @@
         "installMode": "currentUser"
       }
     },
-    "macOS": { "minimumSystemVersion": "12.0" }
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
   }
 }

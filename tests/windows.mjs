@@ -20,20 +20,36 @@ try {
   for (let i = 0; i < 2; i++) {
     const marker = join(dir, "ready.json");
     if (existsSync(marker)) unlinkSync(marker);
-    const proc = spawn(join(cache, "target/release/codex-skin.exe"), [], {
-      windowsHide: true,
-      env: {
-        ...process.env,
-        WEBVIEW2_USER_DATA_FOLDER: join(dir, "webview"),
-        CODEX_SKIN_TEST_DIR: dir,
-        CODEX_SKIN_SMOKE: "1",
-        CODEX_SKIN_TEST_PORT: String(target),
+    const proc = spawn(
+      join(cache, "target/release/codex-skin.exe"),
+      ["--background"],
+      {
+        windowsHide: true,
+        env: {
+          ...process.env,
+          WEBVIEW2_USER_DATA_FOLDER: join(dir, "webview"),
+          CODEX_SKIN_TEST_DIR: dir,
+          CODEX_SKIN_SMOKE: "1",
+          CODEX_SKIN_TEST_PORT: String(target),
+        },
       },
-    });
+    );
     const timeout = setTimeout(() => proc.kill(), 18000);
     const [code] = await once(proc, "exit");
     clearTimeout(timeout);
+    if (existsSync(join(dir, "failure.txt")))
+      throw Error(readFileSync(join(dir, "failure.txt"), "utf8"));
     assert.equal(code, 0);
+    const quick = JSON.parse(readFileSync(join(dir, "quick.json"), "utf8"));
+    const menu = JSON.parse(readFileSync(join(dir, "menu.json"), "utf8"));
+    console.log(quick, menu);
+    assert(quick.text.includes("启用皮肤") && quick.text.includes("自动接管"));
+    assert(
+      menu.text.includes("打开主界面") && menu.text.includes("恢复外观并退出"),
+    );
+    assert.equal(quick.overflow, 0);
+    assert.equal(menu.overflow, 0);
+    console.log("Tray panel, context menu, double click and startup passed", i);
     const record = JSON.parse(readFileSync(marker, "utf8"));
     console.log(record);
     assert.equal(record.previous, Boolean(i));
