@@ -43,6 +43,7 @@
     "windows": {
       "nsis": {
         "languages": ["SimpChinese", "English"],
+        "installerIcon": "icons/icon.ico",
         "installMode": "currentUser"
       }
     },
