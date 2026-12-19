@@ -469,8 +469,50 @@ main.editor-page {
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
-.editor-fields h4:first-child {
-  margin-top: 12px;
+.editor-zone + .editor-zone {
+  border-top: 2px solid color-mix(in srgb, var(--muted) 35%, var(--line));
+  margin-top: 18px;
+  padding-top: 14px;
+}
+.editor-zone h4 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 8px 0 10px;
+  font-size: 15px;
+}
+.editor-zone h4::before {
+  content: "";
+  width: 4px;
+  height: 16px;
+  background: var(--green);
+  border-radius: 3px;
+}
+.composer-state {
+  margin: 14px 0 0;
+  padding: 6px 10px 8px;
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.composer-state legend {
+  font-weight: 600;
+  padding: 1px 9px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--green);
+  font-size: 12px;
+}
+.preview .preview-focus {
+  background: transparent;
+  border: none;
+  padding: 0 5px;
+  font-size: 11px;
+}
+.preview .preview-focus svg {
+  width: 12px;
+  height: 12px;
+  color: inherit;
 }
 .editing {
   display: grid;

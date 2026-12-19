@@ -37,9 +37,21 @@
     for (const [area, , selector] of codexPlusSkinAreas) {
       const bg = areaBackground(colors,transparency,area+"Bg");
       const text = codexPlusSkinAreaColor(colors[area + "Text"]);
-      if (area !== "nav" && area !== "sidebar" && !bg && !text) continue;
+      if (area !== "nav" && area !== "sidebar" && area !== "composer" && !bg && !text) continue;
       // 优先于主题包的 !important；限于对应区域，不修改工具弹层和代码高亮。
       const base = 'html[data-cskin-skin="active"] :is(' + selector + ')';
+      if (area === "composer") {
+        for (const [prefix, state] of [["composerFocus", ":focus-within"], ["composerBlur", ":not(:focus-within)"]]) {
+          const fill = areaBackground(colors, transparency, prefix + "Bg", codexPlusSkinAreaColor(colors.composerBg));
+          const border = codexPlusSkinAreaColor(colors[prefix + "Border"]);
+          const target = base + state;
+          if (fill) {
+            rules.push(target + '{background:' + fill + ' !important;transition:background-color 0s !important}');
+            rules.push(target + ' > [class*="_ComposerLayoutBody_"]{background:transparent !important}');
+          }
+          if (border) rules.push(target + '{border:1px solid ' + border + ' !important}');
+        }
+      }
       if (area === "nav" || area === "sidebar") {
         const hover = areaBackground(colors,transparency,area+"HoverBg","color-mix(in srgb,var(--cskin-ds-green) 9%,var(--cskin-ds-panel))");
         const selected = areaBackground(colors,transparency,area+"SelectedBg","color-mix(in srgb,var(--cskin-ds-green) 12%,var(--cskin-ds-panel))");

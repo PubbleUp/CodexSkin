@@ -207,3 +207,71 @@ test("streaming and expanded replies paint the entire padded surface exactly onc
   await page.evaluate(() => window.__skinLease.stop());
   assert.equal(await bg("second"), clear);
 });
+
+test("composer focus and blur use separate fills, borders and fallback settings", async (t) => {
+  const browser = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(
+    '<main class="main-surface"><button id="outside">other</button><div id="box" class="_ComposerLayoutRoot_x"><div class="_ComposerLayoutBody_x"><div contenteditable="true" class="ProseMirror">hello</div></div></div><div class="composer-surface-chrome"><textarea></textarea></div></main>',
+  );
+  const areas = {
+    composerBg: "#123456",
+    composerBorder: "#456789",
+    composerFocusBg: "#00ff00",
+    composerFocusBorder: "#ff0000",
+    composerBlurBg: "#0000ff",
+    composerBlurBorder: "#ffff00",
+  };
+  const theme = {
+    areas,
+    transparency: { composerFocusBg: 60, composerBlurBg: 20 },
+  };
+  const mount = async (rev) =>
+    assert.equal(
+      await page.evaluate(
+        script +
+          "(..." +
+          JSON.stringify([theme, img, read("base.css"), "", rev]) +
+          ")",
+      ),
+      "applied",
+    );
+  const check = async (selector, rgba, border) => {
+    const result = await page.locator(selector).evaluate((el) => {
+      const css = getComputedStyle(el);
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = css.backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [[...ctx.getImageData(0, 0, 1, 1).data], css.borderTopColor];
+    });
+    assert.deepEqual(result, [rgba, border]);
+  };
+  await mount("focus");
+  const blurred = [[0, 0, 255, 204], "rgb(255, 255, 0)"];
+  const focused = [[0, 255, 0, 102], "rgb(255, 0, 0)"];
+  await check("#box", ...blurred);
+  await page.locator(".ProseMirror").focus();
+  await check("#box", ...focused);
+  await check(".composer-surface-chrome", ...blurred);
+  await page.locator("textarea").fill("draft");
+  await check("#box", ...blurred);
+  await check(".composer-surface-chrome", ...focused);
+  await page.locator("#outside").focus();
+  await check(".composer-surface-chrome", ...blurred);
+  theme.areas = { composerBg: "#123456", composerBorder: "#456789" };
+  theme.transparency = { composerFocusBg: 0 };
+  await mount("legacy");
+  for (const sel of ["textarea", "#outside"]) {
+    await page.locator(sel).focus();
+    await check(
+      ".composer-surface-chrome",
+      [18, 52, 86, 255],
+      "rgb(69, 103, 137)",
+    );
+  }
+  assert.equal(await page.locator("textarea").inputValue(), "draft");
+  await page.evaluate(() => window.__skinLease.stop());
+});
