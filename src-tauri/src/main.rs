@@ -67,7 +67,7 @@ use std::{
 use tauri::{
     AppHandle, Emitter, Manager,
     menu::{Menu, MenuItem},
-    tray::{TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
 };
 use tauri_plugin_autostart::ManagerExt;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -80,7 +80,6 @@ struct Prefs {
     selected: String,
     port: u16,
     takeover: bool,
-    background: bool,
     minimize: bool,
     executable: String,
     appearance: String,
@@ -96,7 +95,6 @@ impl Default for Prefs {
             selected: "mist-day".into(),
             port: 9229,
             takeover: true,
-            background: true,
             minimize: false,
             executable: String::new(),
             appearance: "auto".into(),
@@ -481,8 +479,9 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         "smoke" if state.isolated => {
             ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
+            verify_resident_window(app).await?;
             let mut saved = pref.clone();
-            let previous = dir.join("settings.json").exists();
+            let previous = saved.selected.starts_with("skin-");
             if previous {
                 let theme = library::load_stored_dream_skin_theme(dir, &saved.selected)?;
                 ensure!(
@@ -512,8 +511,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             }
             return Ok(Value::Null);
         }
-        "quit" => {
-            quit(app);
+        "smoke_exit" if state.isolated && std::env::var_os("CODEX_SKIN_SMOKE").is_some() => {
+            tray_action(app, "exit");
             return Ok(Value::Null);
         }
         _ => bail!("不可用的操作"),
@@ -551,6 +550,70 @@ fn quit(app: &AppHandle) {
         a.exit(0);
     });
 }
+const TRAY_ID: &str = "codex-skin-workbench";
+
+fn tray_action(app: &AppHandle, action: &str) {
+    match action {
+        "open" => show(app),
+        "exit" => quit(app),
+        _ => {}
+    }
+}
+
+fn install_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "打开 Codex Skin", true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, "exit", "恢复外观并退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &exit])?;
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
+        .icon(
+            app.default_window_icon()
+                .expect("missing application icon")
+                .clone(),
+        )
+        .tooltip("Codex Skin")
+        .menu(&menu)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(|a, e| tray_action(a, e.id.as_ref()));
+    #[cfg(windows)]
+    let tray = tray.on_tray_icon_event(|t, e| {
+        if matches!(
+            e,
+            tauri::tray::TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            }
+        ) {
+            tray_action(t.app_handle(), "open");
+        }
+    });
+    tray.build(app)?;
+    Ok(())
+}
+
+async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
+    let window = app.get_webview_window("main").context("窗口未创建")?;
+    window.close()?;
+    for _ in 0..50 {
+        if !window.is_visible()? {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    ensure!(
+        !window.is_visible()? && app.tray_by_id(TRAY_ID).is_some(),
+        "关闭后未保留托盘"
+    );
+    tray_action(app, "open");
+    for _ in 0..50 {
+        if window.is_visible()? && !window.is_minimized()? {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    bail!("从托盘重新打开失败")
+}
+
 fn main() {
     let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
@@ -560,11 +623,38 @@ fn main() {
     builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build()).invoke_handler(tauri::generate_handler![api]).setup(move|app|{
  let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
- let open=MenuItem::with_id(app,"open","打开 Codex Skin",true,None::<&str>)?;let exit=MenuItem::with_id(app,"exit","恢复外观并退出",true,None::<&str>)?;let menu=Menu::with_items(app,&[&open,&exit])?;
- TrayIconBuilder::new().icon(app.default_window_icon().unwrap().clone()).tooltip("Codex Skin").menu(&menu).show_menu_on_left_click(false).on_menu_event(|a,e|if e.id.as_ref()=="exit"{quit(a)}else{show(a)}).on_tray_icon_event(|t,e|if matches!(e,TrayIconEvent::Click{button:tauri::tray::MouseButton::Left,..}){show(t.app_handle())}).build(app)?;
+ install_tray(app)?;
  let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background"){show(&a)}
  tauri::async_runtime::spawn(async move{let s=a.state::<Store>();loop{let report=s.monitor.lock().await.sync(&a,&s,false,false).await;let _=a.emit("status",report);tokio::select!{_=tokio::time::sleep(Duration::from_secs(5))=>{},_=s.wake.notified()=>{}}}});Ok(())
- }).on_window_event(|w,event|{let Some(state)=w.try_state::<Store>() else{return};let p=state.prefs.lock().unwrap().clone();match event{tauri::WindowEvent::CloseRequested{api,..}=>{api.prevent_close();if p.background{let _=w.hide();}else{quit(w.app_handle())}},tauri::WindowEvent::Resized(_) if p.minimize&&w.is_minimized().unwrap_or(false)=>{let _=w.hide();},tauri::WindowEvent::ThemeChanged(_)=>state.wake.notify_one(),_=>{}}}).run(tauri::generate_context!()).expect("无法启动 Codex Skin");
+ })
+ .on_window_event(|w,event|{
+    match event {
+        tauri::WindowEvent::CloseRequested {api,..}=>{
+            api.prevent_close();
+            let _=w.hide();
+        }
+        tauri::WindowEvent::Resized(_) if w.is_minimized().unwrap_or(false)=>{
+            if let Some(state)=w.try_state::<Store>() {
+                let to_tray=state.prefs.lock().unwrap().minimize;
+                if to_tray {let _=w.hide();}
+            }
+        }
+        tauri::WindowEvent::ThemeChanged(_)=>{
+            if let Some(state)=w.try_state::<Store>(){state.wake.notify_one();}
+        }
+        _=>{}
+    }
+ })
+ .build(tauri::generate_context!()).expect("无法启动 Codex Skin")
+ .run(|app,event|match event{
+    tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
+        api.prevent_exit();
+        if let Some(w)=app.get_webview_window("main"){let _=w.hide();}
+    }
+    #[cfg(target_os="macos")]
+    tauri::RunEvent::Reopen{..}=>show(app),
+    _=>{}
+ });
 }
 #[test]
 fn roundtrip() -> anyhow::Result<()> {
