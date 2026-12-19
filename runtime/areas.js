@@ -43,13 +43,22 @@
       if (area === "composer") {
         for (const [prefix, state] of [["composerFocus", ":focus-within"], ["composerBlur", ":not(:focus-within)"]]) {
           const fill = areaBackground(colors, transparency, prefix + "Bg", codexPlusSkinAreaColor(colors.composerBg));
-          const border = codexPlusSkinAreaColor(colors[prefix + "Border"]);
+          const border = codexPlusSkinAreaColor(colors[prefix + "Border"]) || codexPlusSkinAreaColor(colors.composerBorder);
           const target = base + state;
           if (fill) {
             rules.push(target + '{background:' + fill + ' !important;transition:background-color 0s !important}');
             rules.push(target + ' > [class*="_ComposerLayoutBody_"]{background:transparent !important}');
           }
-          if (border) rules.push(target + '{border:1px solid ' + border + ' !important}');
+          if (border) {
+            // Community themes can bind inline !important border properties to these variables.
+            // Override the variable for the active state, including per-side bindings.
+            const overrides = ["", "top-", "right-", "bottom-", "left-"].map(side =>
+              [ ["color",border], ["style","solid"], ["width","1px"] ].map(([key,value]) =>
+                "--cskin-ds-community-composer-border-" + side + key + ": " + value + " !important;"
+              ).join("")
+            ).join("");
+            rules.push(target + '{' + overrides + 'border:1px solid ' + border + ' !important;outline:1px solid ' + border + ' !important;outline-offset:-1px !important;transition:border-color 0s !important}');
+          }
         }
       }
       if (area === "nav" || area === "sidebar") {

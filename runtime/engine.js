@@ -6,6 +6,8 @@
   const STYLE_ID = "codex-skin-engine-style";
   const SHELL_ATTR = "data-cskin-shell";
   const PART_ATTR = "data-cskin-ds-part";
+  const themeStart = cssText.indexOf("@layer codexSkinTheme{");
+  const themeStyles = themeStart < 0 ? cssText : cssText.slice(themeStart);
   const COMPOSER_BORDER_BRIDGES = [
     "border-color", "border-top-color", "border-right-color", "border-bottom-color",
     "border-left-color", "border-width", "border-top-width", "border-right-width",
@@ -14,7 +16,7 @@
   ].map((property) => ({
     property,
     variable: `--cskin-ds-community-composer-${property}`,
-  })).filter(({ variable }) => cssText.includes(`${variable}:`));
+  })).filter(({ variable }) => themeStyles.includes(`${variable}:`));
   const ROOT_ATTRS = [
     "data-cskin-skin", SHELL_ATTR, "data-cskin-upload-alpha",
     "data-cskin-art-wide", "data-cskin-art-safe", "data-cskin-task-mode",
