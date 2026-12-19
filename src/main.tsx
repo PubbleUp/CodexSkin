@@ -1,3 +1,4 @@
+import packageInfo from "../package.json";
 import { getPalette } from "./palette.js";
 import React, { useState as use, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -516,9 +517,91 @@ function App() {
     [busy, wait] = use(""),
     [rev, tick] = use(0),
     [connection, fields] = use<Dict>({}),
-    [update, result] = use<Dict>(),
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
+  const platformLabel = "PubbleUp / CodexSkin";
+  const [available, setAvailable] = use<string>(),
+    [updateStage, setUpdateStage] = use("idle"),
+    [updateError, setUpdateError] = use(""),
+    [progress, setProgress] = use<{ received: number; total?: number }>();
+  const autoChecked = useRef(false);
+  const updating = [
+    "checking",
+    "downloading",
+    "verifying",
+    "installing",
+  ].includes(updateStage);
+  const updateLabel =
+    updateStage === "checking"
+      ? "正在检查更新…"
+      : updateStage === "installing"
+        ? "正在安装，即将重启…"
+        : updateStage === "verifying"
+          ? "正在验证签名…"
+          : updateStage === "downloading"
+            ? progress?.total
+              ? "正在下载 · " +
+                Math.floor((progress.received * 100) / progress.total) +
+                "%"
+              : "正在下载…"
+            : available
+              ? "发现新版本 v" + available
+              : updateStage === "latest"
+                ? "已是最新版本"
+                : "当前版本 v" + packageInfo.version;
+  async function checkRelease(silent: boolean) {
+    if (updating) return;
+    setAvailable(undefined);
+    setUpdateError("");
+    setUpdateStage("checking");
+    try {
+      const next = await invoke<string | null>("check_update");
+      setAvailable(next || undefined);
+      setUpdateStage(next ? "ready" : "latest");
+      if (next && silent)
+        toast("发现新版本 v" + next + "，可在「关于与更新」安装");
+    } catch (error) {
+      setUpdateStage("error");
+      setUpdateError(String(error));
+    }
+  }
+  useEffect(() => {
+    if (!m || m.isolated || !m.prefs.autoUpdate || autoChecked.current) return;
+    autoChecked.current = true;
+    void checkRelease(true);
+  }, [m]);
+  async function installRelease() {
+    if (
+      !available ||
+      updating ||
+      !(await confirm(
+        "安装 v" +
+          available +
+          " 后 Codex Skin 将自动重启。请先保存正在编辑的主题。",
+        { title: "下载安装更新", okLabel: "继续安装", cancelLabel: "稍后" },
+      ))
+    )
+      return;
+    setUpdateError("");
+    setUpdateStage("downloading");
+    setProgress({ received: 0 });
+    let off: (() => void) | undefined;
+    try {
+      off = await listen<Dict>("update-progress", ({ payload: v }) => {
+        if (v.verifying || v.installing) {
+          setProgress(undefined);
+          setUpdateStage(v.verifying ? "verifying" : "installing");
+        } else setProgress({ received: v.received, total: v.total });
+      });
+      await invoke("install_update", { version: available });
+    } catch (error) {
+      setUpdateStage("error");
+      setUpdateError(String(error));
+    } finally {
+      off?.();
+      setProgress(undefined);
+    }
+  }
   const version = useRef(0);
   const [originalView, baseline] = use<{
     theme: Dict;
@@ -1097,7 +1180,7 @@ function App() {
             <i className={applied ? "dot live" : "dot"} />
             {statusText}
           </button>
-          <small>Codex Skin　1.0.0</small>
+          <small>Codex Skin　{packageInfo.version}</small>
         </div>
       </nav>
       <main
@@ -1856,38 +1939,59 @@ function App() {
           <div className="box">
             <img width="72" src="/logo.svg" />
             <h2>Codex Skin</h2>
-            <p>1.0.0　·　PubbleUp　·　AGPL-3.0-only</p>
+            <p>{packageInfo.version}　·　PubbleUp　·　AGPL-3.0-only</p>
             <p>
               基于 CodexPlusPlus 和 Codex Dream Skin Studio
               的开源皮肤组件。独立项目，与 OpenAI 无隶属关系。
             </p>
-            <Row
-              title="版本来源"
-              desc="填写独立发行仓库，手动检查 GitHub Releases。"
-            >
-              <input
-                placeholder="owner/repo"
-                value={connection.updates}
-                onChange={(e) =>
-                  fields({ ...connection, updates: e.target.value })
-                }
-              />
-            </Row>
-            <button
-              onClick={async () => {
-                await settings(connection);
-                result(await api("update"));
-              }}
-            >
-              <CloudDownload />
-              保存并检查更新
-            </button>
-            {update && (
-              <p>
-                {update.newer ? "可更新至 " + update.version : "已是最新版本"}　
-                <button onClick={() => api("release")}>打开发行下载页</button>
-              </p>
-            )}
+            <section className="update-panel">
+              <Row title="在线更新" desc={"官方正式版 · " + platformLabel}>
+                <button className="link" onClick={() => api("release")}>
+                  查看发行页 <ArrowUpRight />
+                </button>
+              </Row>
+              <Row
+                title="启动时自动检查"
+                desc="发现新版本时提醒，确认后才会下载安装。"
+              >
+                <Toggle
+                  on={p.autoUpdate !== false}
+                  set={(autoUpdate) => settings({ autoUpdate })}
+                />
+              </Row>
+              <div className="update-state" aria-live="polite">
+                <div>
+                  <strong>{updateLabel}</strong>
+                  {progress && (
+                    <progress
+                      aria-label="下载进度"
+                      value={progress.total ? progress.received : undefined}
+                      max={progress.total || 1}
+                    />
+                  )}
+                  {updateError && <small role="alert">{updateError}</small>}
+                </div>
+                <div className="actions">
+                  <button
+                    disabled={updating}
+                    onClick={() => checkRelease(false)}
+                  >
+                    <RefreshCw />
+                    检查更新
+                  </button>
+                  {available && (
+                    <button
+                      className="primary"
+                      disabled={updating}
+                      onClick={installRelease}
+                    >
+                      <CloudDownload />
+                      下载安装
+                    </button>
+                  )}
+                </div>
+              </div>
+            </section>
           </div>
         )}
       </main>
