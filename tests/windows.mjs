@@ -14,7 +14,7 @@ const target = server.address().port;
 // Simulate upgrading from a version that could exit on window close.
 writeFileSync(
   join(dir, "settings.json"),
-  JSON.stringify({ background: false }),
+  JSON.stringify({ background: false, minimize: true }),
 );
 try {
   for (let i = 0; i < 2; i++) {
@@ -69,7 +69,8 @@ try {
     console.log(record);
     assert.equal(record.previous, Boolean(i));
     assert.equal("background" in record.prefs, false);
-    console.log("Window close, tray registration and reopen passed");
+    assert.equal("minimize" in record.prefs, false);
+    console.log("Minimize, restore, close to tray and reopen passed");
     assert.equal(record.prefs.enabled, !i);
     assert.equal(record.themes, 3);
     assert.equal(record.swatches.length, 10);

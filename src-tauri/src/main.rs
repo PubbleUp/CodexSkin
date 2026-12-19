@@ -76,7 +76,6 @@ struct Prefs {
     selected: String,
     port: u16,
     takeover: bool,
-    minimize: bool,
     silent: bool,
     executable: String,
     appearance: String,
@@ -92,7 +91,6 @@ impl Default for Prefs {
             selected: "mist-day".into(),
             port: 9229,
             takeover: true,
-            minimize: false,
             silent: true,
             executable: String::new(),
             appearance: "auto".into(),
@@ -613,6 +611,33 @@ fn tray_action(app: &AppHandle, action: &str) {
 
 async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
     let window = app.get_webview_window("main").context("窗口未创建")?;
+    #[cfg(target_os = "windows")]
+    {
+        window.minimize()?;
+        for _ in 0..50 {
+            if window.is_minimized()? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        // Allow the native resize event to finish before checking for a hidden window.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ensure!(
+            window.is_minimized()? && window.is_visible()?,
+            "最小化时主窗口被隐藏"
+        );
+        window.unminimize()?;
+        for _ in 0..50 {
+            if !window.is_minimized()? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        ensure!(
+            window.is_visible()? && !window.is_minimized()?,
+            "主窗口无法从最小化恢复"
+        );
+    }
     window.close()?;
     for _ in 0..50 {
         if !window.is_visible()? {
@@ -657,12 +682,6 @@ fn main() {
         tauri::WindowEvent::CloseRequested {api,..}=>{
             api.prevent_close();
             let _=w.hide();
-        }
-        tauri::WindowEvent::Resized(_) if w.is_minimized().unwrap_or(false)=>{
-            if let Some(state)=w.try_state::<Store>() {
-                let to_tray=state.prefs.lock().unwrap().minimize;
-                if to_tray {let _=w.hide();}
-            }
         }
         tauri::WindowEvent::ThemeChanged(_)=>{
             if let Some(state)=w.try_state::<Store>(){state.wake.notify_one();}
