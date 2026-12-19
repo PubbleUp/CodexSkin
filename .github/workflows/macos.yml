@@ -11,7 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+        include:
+          - target: aarch64-apple-darwin
+            cpu: arm64
+            label: arm64
+          - target: x86_64-apple-darwin
+            cpu: x86_64
+            label: x64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,8 +27,30 @@ jobs:
       - run: bash scripts/build-macos.sh "${{ matrix.target }}"
         env:
           CI: 'true'
+      - name: Verify disk image and application architecture
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CPU: ${{ matrix.cpu }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/$TARGET/release/bundle"
+          image=("$bundle"/dmg/*.dmg)
+          test "${#image[@]}" -eq 1
+          hdiutil verify "${image[0]}"
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${image[0]}" </dev/null
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          bin="$mount_dir/Codex Skin.app/Contents/MacOS/codex-skin"
+          test -x "$bin"
+          lipo -verify_arch "$CPU" "$bin"
+          version=$(node -p "require('./package.json').version")
+          mkdir -p dist-release
+          cp "${image[0]}" "dist-release/CodexSkin-$version-macos-$LABEL.dmg"
+          shasum -a 256 dist-release/*.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: CodexSkin-${{ matrix.target }}
-          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          path: dist-release/*.dmg
           if-no-files-found: error
