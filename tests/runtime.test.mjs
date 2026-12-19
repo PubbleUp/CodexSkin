@@ -138,3 +138,72 @@ test("background covers padded bubble and actions once, without dimming text or 
   await page.evaluate(() => window.__skinLease.stop());
   assert.deepEqual(await sample("md"), [255, 0, 0, 255]);
 });
+
+test("streaming and expanded replies paint the entire padded surface exactly once", async (t) => {
+  const browser = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(
+    '<main class="main-surface"><section class="thread-scroll-container"><details open><summary>用时</summary><div id="steps"></div><div data-local-conversation-item-target-ids id="tool">command</div></details><div data-local-conversation-final-assistant="true" id="final">result</div></section></main>',
+  );
+  const theme = {
+    areas: { replyBg: "#063838", replyBorder: "#abcdee", codeBg: "#551234" },
+    transparency: { replyBg: 40 },
+  };
+  assert.equal(
+    await page.evaluate(
+      script +
+        "(..." +
+        JSON.stringify([theme, img, read("base.css"), "", "steps"]) +
+        ")",
+    ),
+    "applied",
+  );
+  const insert = async () =>
+    page.locator("#steps").evaluate((el) => {
+      el.innerHTML =
+        '<div id="outer" data-content-type="agentMessage"><div data-response-annotation-conversation data-response-annotation-target id="card"><div id="body" data-markdown-text-style="assistant-message">progress<pre id="pre">code</pre></div></div></div><div data-response-annotation-conversation data-response-annotation-target id="second"><div id="agent" data-content-type="agentMessage"><div data-markdown-text-style="assistant-message">more</div></div></div>';
+    });
+  const bg = (id) =>
+    page
+      .locator("#" + id)
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const clear = "rgba(0, 0, 0, 0)";
+  const finalBg = await bg("final");
+  assert.notEqual(finalBg, clear);
+  const toolBg = await bg("tool");
+  for (let pass = 0; pass < 2; pass++) {
+    await insert();
+    assert.equal(
+      await bg("card"),
+      finalBg,
+      "process card must match the final bubble",
+    );
+    assert.equal(await bg("second"), finalBg);
+    for (const id of ["body", "outer", "agent"])
+      assert.equal(await bg(id), clear, id);
+    assert.equal(await bg("pre"), "rgb(85, 18, 52)");
+    assert.equal(await bg("tool"), toolBg);
+    const card = await page.locator("#card").evaluate((el) => {
+      const s = getComputedStyle(el);
+      return [s.padding, s.backgroundImage, s.borderTopColor, s.borderRadius];
+    });
+    assert.deepEqual(card, ["14px 16px", "none", "rgb(171, 205, 238)", "18px"]);
+    if (!pass) {
+      await page.locator("summary").click();
+      assert.equal(await page.locator("#card").isVisible(), false);
+      await page.locator("#steps").evaluate((el) => el.replaceChildren());
+      await page.locator("summary").click();
+    }
+  }
+  await page.evaluate(() =>
+    document.querySelector("#final").append(document.querySelector("#outer")),
+  );
+  assert.equal(await bg("final"), finalBg);
+  for (const id of ["outer", "card", "body"])
+    assert.equal(await bg(id), clear, id);
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.equal(await bg("second"), clear);
+});
