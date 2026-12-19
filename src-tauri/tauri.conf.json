@@ -1,0 +1,51 @@
+{
+  "productName": "Codex Skin",
+  "version": "1.0.0",
+  "identifier": "com.pubbleup.codexskin",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Codex Skin",
+        "width": 1150,
+        "height": 785,
+        "minWidth": 940,
+        "minHeight": 660,
+        "visible": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "main",
+          "windows": ["main"],
+          "permissions": [
+            "core:default",
+            "dialog:allow-open",
+            "dialog:allow-save",
+            "dialog:allow-confirm"
+          ]
+        }
+      ],
+      "csp": "default-src 'self';connect-src 'self' ipc: http://ipc.localhost;img-src 'self' data: blob: https://api.dreamskin.cc https://raw.githubusercontent.com;media-src 'self' blob: data:;style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "dmg"],
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese", "English"],
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": { "minimumSystemVersion": "12.0" }
+  }
+}

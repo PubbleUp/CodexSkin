@@ -1,0 +1,55 @@
+((theme,source,base,extra,revision,lease=22000)=>{
+const root=document.documentElement;
+if(!root || !document.body) return 'loading';
+if (location.protocol==='app:' && (location.host!=='-' || location.pathname!=='/index.html' || new URLSearchParams(location.search).get('initialRoute')?.startsWith('/avatar-overlay'))) return 'excluded';
+window.__skinLease?.stop();
+/*AREAS*/
+const n=(v,def,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(v,max)):def;
+const w=theme.wall||{}, blur=n(w.blur,0,0,24), x=n(w.x,50,0,100),y=n(w.y,50,0,100), scale=Math.max(n(w.scale,100,100,200)/100,1+blur*.004);
+const video=source.startsWith('data:video/');
+const area=theme.areas||{};
+const panel='var(--cskin-ds-panel)',accent='var(--cskin-ds-green)';
+let css=`@layer codexSkinControls,codexSkinTheme;@layer codexSkinControls{
+html[data-cskin-skin]{--cskin-proof:ready!important;${w.x!=null||w.y!=null?`--cskin-ds-art-position:${x}% ${y}%!important;`:''}}
+html[data-cskin-skin] :is([data-markdown-table][data-wide-block]){--markdown-table-gutter:0px!important;--markdown-table-panel-gutter:0px!important;max-width:100%!important;min-width:0!important}
+html[data-cskin-skin] [data-markdown-table] :is([class*="overflow-x"],[data-scroll-container]){overflow-x:auto!important;max-width:100%!important}
+html[data-cskin-skin] main:is(.main-surface,[data-app-shell-main-surface],[class*="_MainContentSurface_"])::before,main>video[data-cskin-media],html[data-cskin-art-wide=true] body::before{filter:blur(${blur}px)!important;transform:scale(${scale})!important;transform-origin:${x}% ${y}%!important}
+html[data-cskin-art-wide=true] body{background-image:none!important}
+html[data-cskin-art-wide=true] body::before{pointer-events:none!important;content:""!important;position:fixed!important;inset:0!important;z-index:-1!important;background:var(--cskin-skin-art) var(--cskin-ds-art-position) / cover no-repeat!important}
+html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
+main[data-cskin-video-host]::before{background-image:none!important}
+main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
+${codexPlusSkinAreaCss(area)}
+`;
+for(const [name,selector] of [...codexPlusSkinAreas.map(([name,,sel])=>[name,sel]),['code','pre, [data-code-block]'],['menu','[role=menu], [role=listbox]']]){
+ const base=`html[data-cskin-skin] :is(${selector})`;
+ for(const [key,prop] of [['Border','border-color'],['Bg','background-color'],['Text','color']]){
+ const c=codexPlusSkinAreaColor(area[name+key]);if(c&&(key==='Border'||['code','menu'].includes(name))) css+=`${base}{${prop}:${c}!important}`;
+ }
+ if(['menu','sidebar','nav'].includes(name)){
+ const item=base+' :is([role=menuitem],[role=option],button,[data-app-action-sidebar-thread-row],.sidebar-item)';
+ for(const [suffix,state,pct] of [['HoverBg',':hover',9],['SelectedBg',':is([aria-selected=true],[aria-current=page],[data-app-action-sidebar-thread-active=true],[data-state=checked])',12]]){
+ const c=codexPlusSkinAreaColor(area[name+suffix])||`color-mix(in srgb,${accent} ${pct}%,${panel})`;
+ css+=`${item}${state}{background:${c}!important;transition:background-color 0s!important}`;
+ }
+ }
+}
+css+=`}@layer codexSkinTheme{${base}\n${extra}}`;
+const engine=/*ENGINE*/;
+const result=engine(css,video?'[image omitted]':source,{...theme,revision});
+const state=window.__CODEX_SKIN_ENGINE_STATE__;
+if(!result||!state)return 'excluded';
+if(video){/*VIDEO*/}
+const photo=theme.companion;let companion,listener;
+if(typeof photo?.dataUrl==="string" && photo.dataUrl.length<=245760 && photo.enabled!==false && /^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(photo?.dataUrl)){
+ companion=document.createElement('img');companion.src=photo.dataUrl;companion.alt='';
+ const sync=()=>{const host=document.querySelector('.composer-surface-chrome,[class*="_ComposerLayoutRoot_"],[data-composer-surface-variant]');if(!host||host===companion.parentElement)return;
+ const left=photo.side==='left'||(photo.side==='auto'&&host.getBoundingClientRect().left>150);
+ companion.style.cssText=`position:absolute;pointer-events:none;max-height:160px;object-fit:contain;bottom:${n(photo.offsetY,4,-250,250)}px;${left?'right':'left'}:calc(100% + ${n(photo.offsetX,0,-250,250)}px);width:${n(photo.width,96,20,250)}px`;host.append(companion)};
+ sync();listener=new MutationObserver(()=>{if(!companion.isConnected&&document.querySelector('.composer-surface-chrome,[class*="_ComposerLayoutRoot_"],[data-composer-surface-variant]'))sync()});listener.observe(document.body,{childList:true,subtree:true});
+}
+let timer;
+const stop=()=>{clearTimeout(timer);listener?.disconnect();companion?.remove();state.cleanup();delete window.__skinLease};
+window.__skinLease={stop,revision,beat(){clearTimeout(timer);timer=setTimeout(stop,lease);state.ensure({root:true,parts:false});return root.getAttribute('data-cskin-skin')==='active' && getComputedStyle(root).getPropertyValue('--cskin-proof').trim()==='ready'}};
+return window.__skinLease.beat()?'applied':'unverified';
+})
