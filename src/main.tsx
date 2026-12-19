@@ -195,6 +195,11 @@ function Art({ id, rev = 0 }: { id: string; rev?: number }) {
 function transparency(theme: Dict, key: string): number {
   const override = theme.transparency?.[key];
   if (Number.isFinite(override)) return Math.max(0, Math.min(100, override));
+  if (
+    (key === "composerFocusBg" || key === "composerBlurBg") &&
+    !theme.areas?.[key]
+  )
+    return transparency(theme, "composerBg");
   const area = key.endsWith("Bg");
   const color = area ? theme.areas?.[key] : theme.colors?.[key];
   if (!area && Number.isFinite(theme.userTransparency))
@@ -306,6 +311,7 @@ function Preview({
   src: string;
   colors: Dict;
 }) {
+  const [focused, setFocused] = use(false);
   const w = t.wall || {},
     area = t.areas || {};
   const surface = (zone: string) => ({
@@ -322,6 +328,16 @@ function Preview({
     ),
     borderColor: area[zone + "Border"] || c.line,
   });
+  const state = focused ? "composerFocus" : "composerBlur";
+  const composerStyle = {
+    ...surface("composer"),
+    background: paint(
+      t,
+      state + "Bg",
+      area[state + "Bg"] || area.composerBg || c.panel,
+    ),
+    borderColor: area[state + "Border"] || area.composerBorder || c.line,
+  };
   const style = {
     filter: `blur(${(w.blur || 0) / 3}px)`,
     transform: `scale(${(w.scale || 100) / 100})`,
@@ -371,8 +387,19 @@ function Preview({
               <RefreshCw />
             </div>
           </div>
-          <footer style={surface("composer")}>
-            询问 Codex… <ArrowUp size={19} style={{ background: c.accent }} />
+          <footer style={composerStyle}>
+            <button
+              type="button"
+              className="preview-focus"
+              aria-label="切换输入框聚焦预览"
+              aria-pressed={focused}
+              title="点击切换聚焦与失焦预览"
+              onClick={() => setFocused(!focused)}
+            >
+              <RefreshCw />
+              {focused ? "聚焦" : "失焦"}
+            </button>
+            <ArrowUp size={19} style={{ background: c.accent }} />
           </footer>
         </article>
       </section>
@@ -459,6 +486,8 @@ function App() {
             promptBg: 27,
             replyBg: 63,
             menuSelectedBg: 100,
+            composerFocusBg: 21,
+            composerBlurBg: 68,
           };
           await api("save", { id, config });
         }
@@ -489,6 +518,12 @@ function App() {
                 document.querySelector(selector)!.getBoundingClientRect().top,
             ),
             mounted: fields.isConnected,
+            dividers: Array.from(
+              fields.querySelectorAll(".editor-zone + .editor-zone"),
+            ).filter(
+              (el) => parseFloat(getComputedStyle(el).borderTopWidth) > 0,
+            ).length,
+            overflow: fields.scrollWidth - fields.clientWidth,
           });
           editorCheck = [measure()];
           fields.scrollTop = fields.scrollHeight;
@@ -1202,12 +1237,12 @@ function App() {
                       )}
                       {tab === 1 &&
                         Object.keys(zones).map((k) => (
-                          <div key={k}>
+                          <div className="editor-zone" key={k}>
                             <h4>{zones[k]}</h4>
                             {Object.entries({
-                              Bg: "背景",
+                              Bg: k === "composer" ? "通用背景" : "背景",
                               Text: "文字",
-                              Border: "边框",
+                              Border: k === "composer" ? "通用边框" : "边框",
                               ...(["sidebar", "nav", "menu"].includes(k)
                                 ? { HoverBg: "悬停", SelectedBg: "选中" }
                                 : {}),
@@ -1244,6 +1279,59 @@ function App() {
                                 }
                               />
                             ))}
+                            {k === "composer" &&
+                              (
+                                [
+                                  ["Focus", "聚焦"],
+                                  ["Blur", "失焦"],
+                                ] as const
+                              ).map(([suffix, title]) => {
+                                const prefix = "composer" + suffix;
+                                return (
+                                  <fieldset
+                                    className="composer-state"
+                                    key={prefix}
+                                  >
+                                    <legend>{title}</legend>
+                                    {(["Bg", "Border"] as const).map((prop) => {
+                                      const field = prefix + prop;
+                                      return (
+                                        <Swatch
+                                          key={field}
+                                          label={
+                                            title +
+                                            (prop === "Bg" ? "背景" : "边框")
+                                          }
+                                          value={area[field]}
+                                          fallback={
+                                            prop === "Bg"
+                                              ? area.composerBg || colors.panel
+                                              : area.composerBorder ||
+                                                colors.line
+                                          }
+                                          alpha={
+                                            prop === "Bg"
+                                              ? alphaControl(
+                                                  field,
+                                                  "输入框" + title + "背景",
+                                                )
+                                              : undefined
+                                          }
+                                          set={(value) =>
+                                            edit({
+                                              ...draft,
+                                              areas: {
+                                                ...area,
+                                                [field]: value,
+                                              },
+                                            })
+                                          }
+                                        />
+                                      );
+                                    })}
+                                  </fieldset>
+                                );
+                              })}
                           </div>
                         ))}
                       {tab === 2 &&
