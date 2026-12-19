@@ -7,7 +7,15 @@
   const agentMessage='[data-content-type="agentMessage"]';
   const replyBody='[data-markdown-text-style="assistant-message"]';
   const promptSurface=`${userAnchor} ${userBubble}, ${userBody}:not(${userBubble} *):not(:has(${userBubble})), [data-message-author-role="user"]:not(:has(${userBody},${userBubble})):not(${userBody} *,${userBubble} *), ${userAnchor}:not(:has(${userBody},${userBubble},[data-message-author-role="user"]))`;
-  const replySurface=`${assistantBubble}, ${assistantRole}:not(${assistantBubble} *):not(:has(${assistantBubble})), ${agentMessage}:not(${assistantBubble} *,${assistantRole} *):not(:has(${assistantBubble},${assistantRole})), ${replyBody}:not(${assistantBubble} *,${assistantRole} *,${agentMessage} *)`;
+  // The annotation owns the padding and rounded border while streaming or expanding a step.
+  // On finalization it moves inside the final card, which then owns the only painted layer.
+  const stepBubble='[data-response-annotation-conversation][data-response-annotation-target]';
+  const replySurface = [assistantBubble, stepBubble, assistantRole, agentMessage, replyBody]
+    .map((selector, index, selectors) => {
+      if (!index) return selector;
+      const preferred = selectors.slice(0, index).join(",");
+      return `${selector}:not(:is(${preferred}) *):not(:has(${preferred}))`;
+    }).join(", ");
   const codexPlusSkinAreas = [
     ["nav", "顶部导航栏", '[class~="group/application-menu-top-bar"], [class*="ApplicationMenuTopBar"], [data-app-shell-titlebar], .app-header-tint'],
     ["sidebar", "左侧菜单栏", 'aside.app-shell-left-panel, [data-app-shell-left-panel], nav[data-app-navigation-rail]'],
@@ -54,7 +62,7 @@
       if (bg) {
         rules.push(base + '{background:' + bg + ' !important;transition:background-color 0s !important}');
         if (area === "reply" || area === "prompt") {
-          const inner=area==='reply'?`${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},[data-message-author-role="user"],[data-markdown-text-style="user-message"]`;
+          const inner=area==='reply'?`${stepBubble},${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},[data-message-author-role="user"],[data-markdown-text-style="user-message"]`;
           rules.push(`${base} :is(${inner}):not(pre,code,pre *,code *,[data-code-block] *){background:transparent!important}`);
         }
         if (area === "nav") rules.push(base + '::after{background:none !important}');
