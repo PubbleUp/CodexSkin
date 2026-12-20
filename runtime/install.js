@@ -30,7 +30,7 @@ html[data-cskin-art-wide=true] body::before{pointer-events:none!important;conten
 html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
 main[data-cskin-video-host]::before{background-image:none!important}
 main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
-${codexPlusSkinAreaCss(area,alpha)}
+${codexPlusSkinAreaCss(area,alpha,!theme.areas?.progressBg && Number.isFinite(alpha.replyBg))}
 /* Keep solid composer controls above ordinary toolbar and package text rules. */
 html[data-cskin-skin="active"] :is(.composer-surface-chrome,[class*="_ComposerLayoutRoot_"],[data-composer-surface-variant],[data-cskin-ds-part="composer"])
   :is(button,[role="button"]):is(.bg-neutral-solid,.bg-primary-solid,.bg-token-foreground,.size-token-button-composer,[data-testid="send-button"],[data-testid="composer-submit-button"],[aria-label^="发送"],[aria-label="停止"],[aria-label^="Send" i],[aria-label^="Stop" i],[aria-label^="移除"],[aria-label^="删除"],[aria-label^="Remove" i],[aria-label^="Delete" i],[data-testid*="remove-attachment"],.absolute.rounded-full:has(svg)) {
