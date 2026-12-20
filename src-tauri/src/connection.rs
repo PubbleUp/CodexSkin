@@ -97,7 +97,30 @@ impl Monitor {
             state.instance,
             state.revision.load(Ordering::Relaxed)
         );
-        let enabled = pref.enabled && !quit;
+        let profile = &pref.profile;
+        let sync_status = profile_sync::update(app, state, profile, quit)
+            .map(str::to_owned)
+            .unwrap_or_else(|e| format!("资料同步未完成：{e}"));
+        let mut profile_windows = 0;
+        let show_profile = profile.enabled
+            && [
+                &profile.name,
+                &profile.username,
+                &profile.email,
+                &profile.avatar,
+            ]
+            .iter()
+            .any(|v| !v.is_empty());
+        let enabled = (pref.enabled || pref.chat_center || show_profile) && !quit;
+        let chat = if pref.chat_center {
+            format!(
+                "({})({})",
+                include_str!("../../runtime/chat.js"),
+                pref.chat_width
+            )
+        } else {
+            "(window.__cskinChat?.stop(), true)".into()
+        };
         let mut applied = 0;
         let mut total = 0;
         let mut error = String::new();
@@ -114,7 +137,7 @@ impl Monitor {
             .await
         else {
             self.seen.clear();
-            return json!({"dark":dark,"current":id,"total":0,"applied":0,"error":"尚未连接调试端口"});
+            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"total":0,"applied":0,"error":"尚未连接调试端口"});
         };
         let targets = response.json::<Vec<Value>>().await.unwrap_or_default();
         for page in targets.iter().filter(|v| eligible(v)) {
@@ -130,7 +153,7 @@ impl Monitor {
                 if self.touched || manual {
                     let _ = timeout(
                         Duration::from_secs(2),
-                        eval(&endpoint, "window.__skinLease?.stop()"),
+                        eval(&endpoint, "window.__cskinProfile?.stop();window.__cskinChat?.stop();window.__skinLease?.stop()"),
                     )
                     .await;
                 }
@@ -141,6 +164,62 @@ impl Monitor {
             }
             self.seen.insert(key.to_owned());
             self.touched = true;
+            if !matches!(
+                timeout(Duration::from_secs(2), eval(&endpoint, &chat)).await,
+                Ok(Ok(Value::Bool(true)))
+            ) {
+                error = "无法应用聊天布局".into();
+            }
+            if show_profile {
+                let check = format!(
+                    "window.__cskinProfile?.revision==='{revision}' && window.__cskinProfile.beat()"
+                );
+                if !matches!(
+                    timeout(Duration::from_secs(2), eval(&endpoint, &check)).await,
+                    Ok(Ok(Value::Bool(true)))
+                ) {
+                    let apply = format!(
+                        "({})({},'{revision}')",
+                        include_str!("../../runtime/profile.js")
+                            .trim()
+                            .trim_end_matches(';'),
+                        json!(profile)
+                    );
+                    if !matches!(
+                        timeout(Duration::from_secs(3), eval(&endpoint, &apply)).await,
+                        Ok(Ok(Value::Bool(true)))
+                    ) {
+                        error = "无法显示虚拟账号".into();
+                    }
+                }
+                if matches!(
+                    timeout(
+                        Duration::from_secs(2),
+                        eval(
+                            &endpoint,
+                            "!!document.querySelector('[data-cskin-profile-card=sidebar]')"
+                        )
+                    )
+                    .await,
+                    Ok(Ok(Value::Bool(true)))
+                ) {
+                    profile_windows += 1;
+                }
+            } else {
+                let _ = timeout(
+                    Duration::from_secs(2),
+                    eval(&endpoint, "window.__cskinProfile?.stop()"),
+                )
+                .await;
+            }
+            if !pref.enabled {
+                let _ = timeout(
+                    Duration::from_secs(2),
+                    eval(&endpoint, "window.__skinLease?.stop()"),
+                )
+                .await;
+                continue;
+            }
             let check =
                 format!("window.__skinLease?.revision==='{revision}' && window.__skinLease.beat()");
             if matches!(
@@ -175,6 +254,6 @@ impl Monitor {
             self.touched = false;
             self.seen.clear()
         }
-        json!({"dark":dark,"current":id,"total":total,"applied":applied,"error":error})
+        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"total":total,"applied":applied,"error":error})
     }
 }

@@ -1046,3 +1046,314 @@ h4 {
   cursor: wait;
   opacity: 0.6;
 }
+
+.extensions-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(285px, 1fr);
+  align-items: start;
+  gap: clamp(16px, 2vw, 28px);
+  max-width: 1120px;
+  --ext-line: color-mix(in srgb, var(--line) 86%, var(--muted));
+}
+.extension-card {
+  min-width: 0;
+  padding: clamp(18px, 2vw, 26px);
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 12px #162f2406;
+  border-radius: 18px;
+  container-type: inline-size;
+}
+.extension-card small {
+  color: color-mix(in srgb, var(--muted) 80%, var(--ink));
+  line-height: 1.65;
+}
+.ext-heading,
+.profile-identity,
+.profile-sync,
+.ext-width,
+.ext-width > div,
+.ext-note,
+.extension-profile .actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ext-heading {
+  margin-bottom: 7px;
+}
+.ext-heading > svg {
+  width: 20px;
+  height: 20px;
+  color: var(--green);
+}
+.ext-heading h3 {
+  margin-right: auto;
+  font-size: 17px;
+}
+.profile-identity {
+  margin: 20px 0 6px;
+  padding: 14px;
+  border-radius: 13px;
+  background: linear-gradient(110deg, var(--tint), var(--nav));
+  gap: 10px;
+}
+.profile-avatar {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  overflow: hidden;
+  flex: none;
+  background: var(--card);
+  color: var(--green);
+  font-weight: 600;
+  font-size: 22px;
+  box-shadow: 0 1px 4px #173d2914;
+}
+.profile-avatar svg {
+  width: 22px;
+  height: 22px;
+}
+.profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.identity-text {
+  flex: 1;
+  min-width: 0;
+}
+.identity-text > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.identity-text strong {
+  font-size: 15px;
+}
+.profile-identity button {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+.profile-identity .remove-avatar {
+  padding: 7px;
+  color: var(--muted);
+}
+.remove-avatar:hover {
+  color: #ce5045;
+}
+.extension-profile .avatar-format {
+  font-size: 11px;
+  margin-left: 2px;
+}
+.profile-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+.profile-fields label,
+.ext-width label,
+.profile-sync strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.profile-fields label:last-child {
+  grid-column: 1/-1;
+}
+.profile-fields input {
+  display: block;
+  width: 100%;
+  font-weight: 400;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-color: var(--ext-line);
+}
+.profile-sync,
+.ext-width {
+  justify-content: space-between;
+}
+.profile-sync {
+  padding: 16px 0;
+  border-block: 1px solid var(--line);
+  gap: 18px;
+}
+.profile-sync small {
+  margin-top: 3px;
+}
+.extension-profile .actions {
+  margin: 18px 0 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.extension-profile [role="status"] {
+  flex: 1 1 120px;
+  margin-right: auto;
+}
+.extension-profile [role="status"] small:first-child {
+  color: var(--green);
+}
+.chat-diagram {
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(var(--ext-line) 0.75px, transparent 1px) 0 0 / 10px 10px,
+    var(--nav);
+  padding: 21px 12%;
+  margin: 20px 0;
+  border-radius: 13px;
+  overflow: hidden;
+}
+.mini-window {
+  display: flex;
+  width: 100%;
+  max-width: 286px;
+  height: 128px;
+  overflow: hidden;
+  border: 1px solid var(--ext-line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 5px 12px #1b352013;
+}
+.mini-nav {
+  background: var(--tint);
+  width: 22%;
+  padding: 10px 7px;
+  color: var(--green);
+}
+.mini-nav svg {
+  width: 12px;
+  height: 12px;
+  margin-bottom: 4px;
+}
+.mini-nav i,
+.mini-thread i {
+  display: block;
+  height: 4px;
+  border-radius: 8px;
+  margin: 7px 0;
+  background: color-mix(in srgb, var(--green) 25%, transparent);
+}
+.mini-nav i:nth-child(3) {
+  width: 65%;
+}
+.mini-page {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
+}
+.mini-thread {
+  display: flex;
+  flex-direction: column;
+  padding: 0 5px;
+  border-inline: 1px dashed color-mix(in srgb, var(--green) 48%, transparent);
+  transition: width 0.18s ease;
+}
+.mini-thread i {
+  margin: 3px 0;
+}
+.mini-thread i:first-child {
+  width: 53%;
+  height: 14px;
+  background: var(--green);
+  align-self: end;
+  margin-bottom: 10px;
+}
+.mini-thread i:nth-child(3) {
+  width: 70%;
+}
+.mini-thread div {
+  border: 1px solid var(--ext-line);
+  border-radius: 7px;
+  margin-top: auto;
+  display: flex;
+  justify-content: end;
+  padding: 4px;
+}
+.mini-thread svg {
+  width: 12px;
+  height: 12px;
+  color: var(--card);
+  background: var(--green);
+  border-radius: 50%;
+}
+.ext-width > div {
+  position: relative;
+}
+.ext-width span {
+  position: absolute;
+  right: 11px;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+.ext-width input {
+  width: 106px;
+  padding-right: 30px;
+  border-color: var(--ext-line);
+  font-variant-numeric: tabular-nums;
+}
+.width-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 9px;
+}
+.width-presets button {
+  padding: 9px 3px;
+  display: block;
+}
+.width-presets small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.width-presets [aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 600;
+}
+.width-presets [aria-pressed="true"] small {
+  color: inherit;
+  font-weight: 400;
+}
+.ext-note {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  align-items: start;
+  gap: 8px;
+}
+.ext-note svg {
+  margin-top: 2px;
+  color: var(--green);
+}
+@container (max-width:355px) {
+  .profile-identity {
+    gap: 6px;
+    padding: 10px;
+  }
+  .profile-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 17px;
+  }
+  .profile-identity button:not(.remove-avatar) svg {
+    display: none;
+  }
+  .profile-fields {
+    gap: 10px;
+  }
+  .extension-profile [role="status"] {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 920px) {
+  .extensions-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -13,6 +13,7 @@ import {
   Store,
   SunMoon,
   Plug,
+  Puzzle,
   Settings,
   Info,
   Sun,
@@ -63,6 +64,7 @@ const pages = [
   "主题市场",
   "壁纸与外观",
   "Codex 连接",
+  "扩展设置",
   "系统设置",
   "关于与更新",
 ];
@@ -74,6 +76,7 @@ const icons = [
   Store,
   SunMoon,
   Plug,
+  Puzzle,
   Settings,
   Info,
 ];
@@ -158,6 +161,7 @@ function Toggle({ on, set }: { on: boolean; set: (x: boolean) => void }) {
     <button
       className={"toggle " + (on ? "active" : "")}
       role="switch"
+      type="button"
       aria-checked={on}
       onClick={() => set(!on)}
     >
@@ -1629,6 +1633,48 @@ function App() {
                             ref={photoInput}
                             type="file"
                             accept="image/png,image/jpeg,image/webp,image/gif"
+                            {["progress", "command"].includes(k) &&
+                              ["Radius", "Blur"].map((prop) => {
+                                const field = k + prop;
+                                const label =
+                                  prop === "Radius" ? "圆角" : "模糊";
+                                const fallback =
+                                  prop === "Radius"
+                                    ? k === "progress"
+                                      ? 18
+                                      : 14
+                                    : k === "progress"
+                                      ? 20
+                                      : 18;
+                                const set = (value?: number) =>
+                                  edit({
+                                    ...draft,
+                                    areas: { ...area, [field]: value },
+                                  });
+                                return (
+                                  <div className="alpha-row" key={field}>
+                                    <span>{label}</span>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={40}
+                                      aria-label={zones[k] + label}
+                                      value={area[field] ?? fallback}
+                                      onChange={(e) =>
+                                        set(e.currentTarget.valueAsNumber)
+                                      }
+                                    />
+                                    <output>{area[field] ?? fallback}px</output>
+                                    <button
+                                      title={"恢复默认" + label}
+                                      disabled={area[field] == null}
+                                      onClick={() => set()}
+                                    >
+                                      ↺
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             onChange={(e) => {
                               const f = e.target.files?.[0];
                               if (!f) return;
@@ -1935,7 +1981,7 @@ function App() {
             </Row>
           </div>
         )}
-        {page === 8 && (
+        {page === 9 && (
           <div className="box">
             <img width="72" src="/logo.svg" />
             <h2>Codex Skin</h2>
@@ -1972,6 +2018,22 @@ function App() {
                   {updateError && <small role="alert">{updateError}</small>}
                 </div>
                 <div className="actions">
+          <div className="extensions-grid">
+            <ProfileEditor
+              status={status}
+              initial={p.profile}
+              save={(profile) => settings({ profile }, true)}
+            />
+            <ChatLayoutEditor
+              key={p.chat_width}
+              width={p.chat_width}
+              enabled={p.chat_center}
+              toggle={(chat_center) => settings({ chat_center }, true)}
+              save={(chat_width) => settings({ chat_width })}
+            />
+          </div>
+        )}
+        {page === 8 && (
                   <button
                     disabled={updating}
                     onClick={() => checkRelease(false)}
