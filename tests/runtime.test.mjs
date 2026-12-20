@@ -342,3 +342,32 @@ test("progress and command colors follow card lifecycle independently", async (t
   assert.equal(await style("#step", "backgroundColor"), "rgba(0, 0, 0, 0)");
   assert.equal(await style("#final", "backgroundColor"), "rgb(17, 34, 51)");
 });
+
+test("wide wallpaper stays visible above an opaque desktop window background", async (t) => {
+  const browser = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+  await page.setContent(`<!doctype html><style>
+    html { background: #eee } body { margin: 0; height: 100vh }
+  </style><main class="main-surface" style="height:100%"></main>`);
+  const theme = { art: { taskMode: "full" }, userTransparency: 44 };
+  await page.evaluate(
+    script + "(..." + JSON.stringify([theme, img, read("base.css"), "", "wall"]) + ")",
+  );
+  await page.waitForSelector('html[data-cskin-art-ready="true"]');
+  // The URL can decode correctly even if a solid surface hides every pixel.
+  const screenshot = await page.screenshot({ animations: "disabled" });
+  const contrast = await page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(image, 0, 0, 96, 54);
+    const pixels = ctx.getImageData(48, 2, 1, 50).data;
+    const red = pixels.filter((_, index) => index % 4 === 0);
+    return Math.max(...red) - Math.min(...red);
+  }, "data:image/png;base64," + screenshot.toString("base64"));
+  assert.ok(contrast > 20, `wallpaper contrast: ${contrast}`);
+});

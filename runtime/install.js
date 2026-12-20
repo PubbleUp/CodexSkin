@@ -25,12 +25,25 @@ html[data-cskin-skin]{--cskin-proof:ready!important;${w.x!=null||w.y!=null?`--cs
 html[data-cskin-skin] :is([data-markdown-table][data-wide-block]){--markdown-table-gutter:0px!important;--markdown-table-panel-gutter:0px!important;max-width:100%!important;min-width:0!important}
 html[data-cskin-skin] [data-markdown-table] :is([class*="overflow-x"],[data-scroll-container]){overflow-x:auto!important;max-width:100%!important}
 html[data-cskin-skin] main:is(.main-surface,[data-app-shell-main-surface],[class*="_MainContentSurface_"])::before,main>video[data-cskin-media],html[data-cskin-art-wide=true] body::before{filter:blur(${blur}px)!important;transform:scale(${scale})!important;transform-origin:${x}% ${y}%!important}
-html[data-cskin-art-wide=true] body{background-image:none!important}
+html[data-cskin-art-wide=true] body{isolation:isolate!important;background-image:none!important}
 html[data-cskin-art-wide=true] body::before{pointer-events:none!important;content:""!important;position:fixed!important;inset:0!important;z-index:-1!important;background:var(--cskin-skin-art) var(--cskin-ds-art-position) / cover no-repeat!important}
 html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
 main[data-cskin-video-host]::before{background-image:none!important}
 main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
 ${codexPlusSkinAreaCss(area,alpha)}
+/* Keep solid composer controls above ordinary toolbar and package text rules. */
+html[data-cskin-skin="active"] :is(.composer-surface-chrome,[class*="_ComposerLayoutRoot_"],[data-composer-surface-variant],[data-cskin-ds-part="composer"])
+  :is(button,[role="button"]):is(.bg-neutral-solid,.bg-primary-solid,.bg-token-foreground,.size-token-button-composer,[data-testid="send-button"],[data-testid="composer-submit-button"],[aria-label^="发送"],[aria-label="停止"],[aria-label^="Send" i],[aria-label^="Stop" i],[aria-label^="移除"],[aria-label^="删除"],[aria-label^="Remove" i],[aria-label^="Delete" i],[data-testid*="remove-attachment"],.absolute.rounded-full:has(svg)) {
+  --cskin-action-ink:var(--cskin-ds-on-accent);
+  color:var(--cskin-action-ink)!important;
+  background:var(--cskin-ds-green)!important;
+  border-color:transparent!important;
+  transition:filter .15s ease;
+  &:hover:not(:disabled,[aria-disabled="true"]) {filter:brightness(1.09)}
+  & :is(svg,svg *,span,i,div) {color:var(--cskin-action-ink)!important}
+  & svg {opacity:1!important}
+}
+
 `;
 for(const [name,selector] of [...codexPlusSkinAreas.map(([name,,sel])=>[name,sel]),['code','pre:not([data-code-block] *), [data-code-block]'],['menu','[role=menu], [role=listbox]']]){
  if(name==="command"||name==="progress") continue;
