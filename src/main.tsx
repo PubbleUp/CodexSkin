@@ -158,12 +158,13 @@ function colorHex(c: string) {
       .join("")
   );
 }
-function Toggle({ on, set }: { on: boolean; set: (x: boolean) => void }) {
+function Toggle({ on, set, label }: { on: boolean; set: (x: boolean) => void; label?: string }) {
   return (
     <button
       type="button"
       className={"toggle " + (on ? "active" : "")}
       role="switch"
+      aria-label={label}
       aria-checked={on}
       onClick={() => set(!on)}
     >
@@ -2031,6 +2032,29 @@ function App() {
               toggle={(chat_center) => settings({ chat_center }, true)}
               save={(chat_width) => settings({ chat_width })}
             />
+            <section className="extension-card" aria-label="会话删除">
+              <div className="ext-heading">
+                <Trash2 />
+                <h3>会话删除</h3>
+                <Toggle
+                  label="会话删除"
+                  on={!!p.session_delete}
+                  set={(session_delete) => settings({ session_delete }, true)}
+                />
+              </div>
+              <small>
+                在 Codex 侧栏悬停会话时显示删除按钮。同一会话优先使用 Codex Skin 的入口，永久删除前由 Codex 确认。
+              </small>
+              {p.session_delete && (
+                <small role="status">
+                  {status.deleteWindows
+                    ? `已接管 ${status.deleteRows ?? 0} 条会话。也可以聚焦会话后按 Delete。`
+                    : status.total
+                      ? "等待 Codex 加载受支持的原生删除功能。"
+                      : "等待连接 Codex 窗口。"}
+                </small>
+              )}
+            </section>
           </div>
         )}
         {page === 8 && (

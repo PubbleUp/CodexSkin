@@ -72,6 +72,7 @@ use tauri_plugin_autostart::ManagerExt;
 struct Prefs {
     profile: LocalProfile,
     enabled: bool,
+    session_delete: bool,
     chat_center: bool,
     chat_width: u16,
     follow: bool,
@@ -100,6 +101,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             enabled: false,
+            session_delete: false,
             profile: LocalProfile::default(),
             chat_center: false,
             chat_width: 1400,

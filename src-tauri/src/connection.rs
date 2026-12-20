@@ -79,6 +79,7 @@ pub struct Monitor {
     seen: std::collections::HashSet<String>,
     last_port: u16,
     touched: bool,
+    delete_touched: bool,
 }
 impl Monitor {
     pub async fn sync(
@@ -102,6 +103,8 @@ impl Monitor {
             .map(str::to_owned)
             .unwrap_or_else(|e| format!("资料同步未完成：{e}"));
         let mut profile_windows = 0;
+        let mut delete_windows = 0;
+        let mut delete_rows = 0;
         let show_profile = profile.enabled
             && [
                 &profile.name,
@@ -111,7 +114,11 @@ impl Monitor {
             ]
             .iter()
             .any(|v| !v.is_empty());
-        let enabled = (pref.enabled || pref.chat_center || show_profile) && !quit;
+        let enabled = (pref.enabled || pref.chat_center || show_profile || pref.session_delete) && !quit;
+        let session_delete = pref.session_delete.then(|| format!(
+            "window.__cskinSessionDelete?.beat() ?? ({})()",
+            include_str!("../../runtime/session-delete.js")
+        ));
         let chat = if pref.chat_center {
             format!(
                 "({})({})",
@@ -137,7 +144,7 @@ impl Monitor {
             .await
         else {
             self.seen.clear();
-            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"total":0,"applied":0,"error":"尚未连接调试端口"});
+            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"deleteRows":0,"total":0,"applied":0,"error":"尚未连接调试端口"});
         };
         let targets = response.json::<Vec<Value>>().await.unwrap_or_default();
         for page in targets.iter().filter(|v| eligible(v)) {
@@ -153,7 +160,7 @@ impl Monitor {
                 if self.touched || manual {
                     let _ = timeout(
                         Duration::from_secs(2),
-                        eval(&endpoint, "window.__cskinProfile?.stop();window.__cskinChat?.stop();window.__skinLease?.stop()"),
+                        eval(&endpoint, "window.__cskinSessionDelete?.stop();window.__cskinProfile?.stop();window.__cskinChat?.stop();window.__skinLease?.stop()"),
                     )
                     .await;
                 }
@@ -164,6 +171,20 @@ impl Monitor {
             }
             self.seen.insert(key.to_owned());
             self.touched = true;
+            if let Some(script) = &session_delete {
+                if let Ok(Ok(status)) = timeout(Duration::from_secs(2), eval(&endpoint, script)).await
+                    && status["ready"] == true
+                {
+                    delete_windows += 1;
+                    delete_rows += status["rows"].as_u64().unwrap_or_default();
+                }
+            } else if self.delete_touched {
+                let _ = timeout(
+                    Duration::from_secs(2),
+                    eval(&endpoint, "window.__cskinSessionDelete?.stop()"),
+                )
+                .await;
+            }
             if !matches!(
                 timeout(Duration::from_secs(2), eval(&endpoint, &chat)).await,
                 Ok(Ok(Value::Bool(true)))
@@ -254,6 +275,7 @@ impl Monitor {
             self.touched = false;
             self.seen.clear()
         }
-        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"total":total,"applied":applied,"error":error})
+        self.delete_touched = pref.session_delete && enabled;
+        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error})
     }
 }

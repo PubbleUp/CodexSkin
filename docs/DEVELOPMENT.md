@@ -12,6 +12,8 @@ Rust 每 5 秒查询一次指定回环端口的 /json/list，不扫描端口。�
 
 渲染器使用独立 data-cskin 属性、CSS 变量、样式表注册表和清理函数，明确设置分层优先级。租约从页面计时器续期，退出主动 stop，断开时超时撤销。不要调用 Codex++ 的清除或设置函数。维护时检查目标 DOM 契约和上游首层 important、行内 important、动画与 CSP；程序只检查自身标记，不能据此推断每个像素都正确。
 
+「会话删除」是独立开关，皮肤停用时也能使用。运行时只接管能从侧栏确认会话 ID、主机归属且通过 Codex 原生删除检查的行。点击后交给 Codex 显示确认、永久删除和刷新会话状态。Codex++ 的同一行删除按钮仅在接管期间隐藏，功能关闭或租约到期后恢复。维护时应检查 Codex 的侧栏属性、AppScope 和原生确认入口；不支持时保留已有入口，不直接修改数据库或会话文件。
+
 ## 主题与接口
 
 独立数据根目录下 settings.json 原子替换；dream-skin/themes 下按 ID 分目录，使用 theme.json、image.* 和可选 theme.css、manifest.json、LICENSE.txt。缓存与缩略图可重新生成。上游社区使用 https://api.dreamskin.cc/v1/themes ，每页 48，最多 500；详情、缩略图和下载分别追加版本 ID 以及 preview/thumbnail 或 download。核对元数据、大小、SHA-256、清单、文件类型与安全 CSS 白名单。主题市场读取 https://raw.githubusercontent.com/BigPizzaV3/CodexPlusPlus-Themes/main/index.json ，按受限相对路径下载配置和媒体并校验两个摘要。两个来源分别缓存。未经信任的主题 JS 不作为可执行输入。
