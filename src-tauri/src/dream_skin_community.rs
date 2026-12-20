@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::dream_skin_library::DreamSkinThemeSummary;
+use crate::packages::ImportedTheme;
 
 pub const COMMUNITY_API_ORIGIN: &str = "https://api.dreamskin.cc";
 pub const COMMUNITY_GALLERY_URL: &str = "https://dreamskin.cc/gallery";
@@ -139,7 +139,7 @@ pub async fn fetch_community_catalog() -> anyhow::Result<DreamSkinCommunityCatal
 pub async fn install_community_theme(
     state_dir: &Path,
     version_id: &str,
-) -> anyhow::Result<DreamSkinThemeSummary> {
+) -> anyhow::Result<ImportedTheme> {
     validate_version_id(version_id)?;
     let client = community_http_client(Duration::from_secs(120))?;
     let metadata_url = format!("{COMMUNITY_API_ORIGIN}/v1/themes/{version_id}");
@@ -184,13 +184,12 @@ pub async fn install_community_theme(
     {
         bail!("DreamSkin 主题包身份与审核元数据不一致");
     }
-    crate::dream_skin_library::save_validated_dream_skin_package(state_dir, &validated)
+    crate::packages::import_validated(state_dir, &validated)
 }
 
-pub fn import_theme_package(
-    state_dir: &Path,
+pub fn read_theme_package(
     archive_path: &Path,
-) -> anyhow::Result<DreamSkinThemeSummary> {
+) -> anyhow::Result<crate::dream_skin_package::ValidatedDreamSkinPackage> {
     let metadata = std::fs::symlink_metadata(archive_path)
         .with_context(|| format!("无法读取主题包：{}", archive_path.display()))?;
     if !metadata.file_type().is_file()
@@ -202,11 +201,10 @@ pub fn import_theme_package(
     }
     let bytes = std::fs::read(archive_path)
         .with_context(|| format!("无法读取主题包：{}", archive_path.display()))?;
-    let validated = crate::dream_skin_package::validate_and_read_package(
+    crate::dream_skin_package::validate_and_read_package(
         &bytes,
         if cfg!(windows) { "windows" } else { "macos" },
-    )?;
-    crate::dream_skin_library::save_validated_dream_skin_package(state_dir, &validated)
+    )
 }
 
 fn normalize_and_filter_catalog(

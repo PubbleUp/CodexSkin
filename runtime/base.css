@@ -318,9 +318,9 @@ html[data-cskin-skin="active"] main:is(.main-surface, [data-app-shell-main-surfa
   z-index: 0;
   pointer-events: none;
   background-image: var(--cskin-ds-task-fade), var(--cskin-ds-task-shade), var(--cskin-skin-art);
-  background-repeat: no-repeat;
+  background-repeat: no-repeat, no-repeat, var(--cskin-ds-art-repeat, no-repeat);
   background-position: center, center, var(--cskin-ds-art-position);
-  background-size: 100% 100%, 100% 100%, cover;
+  background-size: 100% 100%, 100% 100%, var(--cskin-ds-art-size, cover);
   opacity: .78;
 }
 
@@ -331,7 +331,7 @@ html[data-cskin-skin="active"][data-cskin-shell="light"] main:is(.main-surface, 
 html[data-cskin-skin="active"]:is([data-cskin-art-wide="true"], [data-cskin-art-aspect="wide"], [data-cskin-art-aspect="ultrawide"])
   main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"]):not(:has([role="main"]))::before {
   background-position: center, center, var(--cskin-ds-art-position);
-  background-size: 100% 100%, 100% 100%, cover;
+  background-size: 100% 100%, 100% 100%, var(--cskin-ds-art-size, cover);
 }
 
 /* Studio's full mode keeps the task artwork at normal strength with only the
@@ -343,7 +343,8 @@ html[data-cskin-skin="active"]:is([data-cskin-task-mode="full"], [data-cskin-art
   height: auto;
   background-image: var(--cskin-ds-task-full-veil), var(--cskin-skin-art);
   background-position: center, var(--cskin-ds-art-position);
-  background-size: 100% 100%, cover;
+  background-size: 100% 100%, var(--cskin-ds-art-size, cover);
+  background-repeat: no-repeat, var(--cskin-ds-art-repeat, no-repeat);
   opacity: 1;
 }
 
@@ -356,16 +357,16 @@ html[data-cskin-skin="active"]:is([data-cskin-task-mode="ambient"], [data-cskin-
 html[data-cskin-skin="active"]:is([data-cskin-task-mode="ambient"], [data-cskin-art-task-mode="ambient"], [data-cskin-task-mode="banner"], [data-cskin-art-task-mode="banner"])[data-cskin-art-wide="true"]:has(main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"])):not(:has(main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"]):not([data-app-shell-active-page="false"], [data-app-shell-active-page="false"] *) [role="main"])) body {
   background-image: var(--cskin-skin-art) !important;
   background-position: var(--cskin-ds-art-position) !important;
-  background-size: cover !important;
-  background-repeat: no-repeat !important;
+  background-size: var(--cskin-ds-art-size, cover) !important;
+  background-repeat: var(--cskin-ds-art-repeat, no-repeat) !important;
   background-attachment: fixed !important;
 }
 
 html[data-cskin-skin="active"]:is([data-cskin-task-mode="full"], [data-cskin-art-task-mode="full"])[data-cskin-art-wide="true"]:has(main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"])):not(:has(main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"]):not([data-app-shell-active-page="false"], [data-app-shell-active-page="false"] *) [role="main"])) body {
   background-image: var(--cskin-skin-art) !important;
   background-position: var(--cskin-ds-art-position) !important;
-  background-size: cover !important;
-  background-repeat: no-repeat !important;
+  background-size: var(--cskin-ds-art-size, cover) !important;
+  background-repeat: var(--cskin-ds-art-repeat, no-repeat) !important;
   background-attachment: fixed !important;
 }
 
@@ -474,7 +475,7 @@ html[data-cskin-skin="active"]:is([data-cskin-task-mode="banner"], [data-cskin-a
   inset: 0 0 auto;
   height: clamp(280px, 46vh, 520px);
   background-position: center top, center top, var(--cskin-ds-art-position);
-  background-size: 100% 100%, 100% 100%, cover;
+  background-size: 100% 100%, 100% 100%, var(--cskin-ds-art-size, cover);
 }
 
 html[data-cskin-skin="active"]:is([data-cskin-task-mode="banner"], [data-cskin-art-task-mode="banner"]):is([data-cskin-art-wide="true"], [data-cskin-art-aspect="wide"], [data-cskin-art-aspect="ultrawide"])
@@ -482,7 +483,7 @@ html[data-cskin-skin="active"]:is([data-cskin-task-mode="banner"], [data-cskin-a
   inset: 0;
   height: auto;
   background-position: center, center, var(--cskin-ds-art-position);
-  background-size: 100% 100%, 100% 100%, cover;
+  background-size: 100% 100%, 100% 100%, var(--cskin-ds-art-size, cover);
 }
 
 html[data-cskin-skin="active"]:is([data-cskin-task-mode="off"], [data-cskin-art-task-mode="off"])
@@ -709,9 +710,9 @@ html[data-cskin-skin="active"] [role="main"]:has([data-testid="home-icon"]) > di
   border-radius: 22px !important;
   background-color: var(--cskin-ds-panel) !important;
   background-image: var(--cskin-skin-art) !important;
-  background-repeat: no-repeat !important;
+  background-repeat: var(--cskin-ds-art-repeat, no-repeat) !important;
   background-position: var(--cskin-ds-art-position) !important;
-  background-size: cover !important;
+  background-size: var(--cskin-ds-art-size, cover) !important;
   box-shadow: 0 16px 38px rgb(var(--cskin-ds-bg-rgb) / .30) !important;
 }
 
@@ -918,12 +919,13 @@ html[data-cskin-skin="active"] :is(.composer-surface-chrome, [class*="_ComposerL
 
 html[data-cskin-skin="active"] :is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"], [data-composer-surface-variant][data-composer-radius-variant])::before { content: none !important; }
 
-/* Codex 26.803+ moves the Home surface paint onto its body child. Keep one
-   public visual surface: the renderer exposes the outer root as
-   data-cskin-ds-part="composer", while this internal native layer stays
-   transparent so base and Community Safe CSS paint the same node. */
-html[data-cskin-skin="active"] :is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"], [data-composer-surface-variant][data-composer-radius-variant])[data-composer-utility-bar-variant="home"]
-  > [class*="_ComposerLayoutBody_"] {
+/* Home paints its native fill on the body. Newer Codex marks the outer
+   wrapper with data-composer-placement and the body with data-composer-body.
+   Keep the skin's fill on the composer so its color and alpha show through. */
+html[data-cskin-skin="active"]
+  :is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"], [data-composer-surface-variant][data-composer-radius-variant]):is(
+    [data-composer-utility-bar-variant="home"], [data-codex-composer-root][data-composer-placement="home"] *
+  ) > :is([data-composer-body], [class*="_ComposerLayoutBody_"]) {
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
@@ -996,9 +998,9 @@ html[data-cskin-skin="active"]:not(:has(main:is(.main-surface, [data-app-shell-m
   z-index: 0;
   pointer-events: none;
   background-image: var(--cskin-ds-task-fade), var(--cskin-ds-task-shade), var(--cskin-skin-art);
-  background-repeat: no-repeat;
+  background-repeat: no-repeat, no-repeat, var(--cskin-ds-art-repeat, no-repeat);
   background-position: center, center, var(--cskin-ds-art-position);
-  background-size: 100% 100%, 100% 100%, cover;
+  background-size: 100% 100%, 100% 100%, var(--cskin-ds-art-size, cover);
   opacity: .78;
 }
 
@@ -1028,8 +1030,8 @@ html[data-cskin-skin="active"][data-cskin-art-wide="true"]:not(:has(main:is(.mai
   body:has([data-cskin-ds-part="main"], [data-cskin-ds-part="home"]) {
   background-image: var(--cskin-skin-art) !important;
   background-position: var(--cskin-ds-art-position) !important;
-  background-size: cover !important;
-  background-repeat: no-repeat !important;
+  background-size: var(--cskin-ds-art-size, cover) !important;
+  background-repeat: var(--cskin-ds-art-repeat, no-repeat) !important;
   background-attachment: fixed !important;
 }
 
@@ -1066,8 +1068,8 @@ html[data-cskin-skin="active"][data-cskin-art-wide="true"]:not(:has(main:is(.mai
 html[data-cskin-skin="active"][data-cskin-art-wide="true"]:has(main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"]):not([data-app-shell-active-page="false"], [data-app-shell-active-page="false"] *) [role="main"]) body {
   background-image: var(--cskin-skin-art) !important;
   background-position: var(--cskin-ds-art-position) !important;
-  background-size: cover !important;
-  background-repeat: no-repeat !important;
+  background-size: var(--cskin-ds-art-size, cover) !important;
+  background-repeat: var(--cskin-ds-art-repeat, no-repeat) !important;
   background-attachment: fixed !important;
 }
 

@@ -25,6 +25,7 @@ test("lease, refresh, two windows, table, menu, theme switch", async (t) => {
     );
     const args = [
       {
+        id: "live-theme",
         areas: {
           sidebarBg: "#334455",
           sidebarSelectedBg: "#112233",
@@ -63,9 +64,13 @@ test("lease, refresh, two windows, table, menu, theme switch", async (t) => {
     }
     await page.locator("textarea").fill("hello");
     assert.equal(await page.locator("pre").textContent(), "copy()");
+    // A replaced release keeps its theme ID but must use the new colors.
+    args[0].areas.sidebarBg = "#775533";
     args[4] = "v2";
     args[5] = 500;
     assert.equal(await mount(), "applied");
+    assert.equal(await bg("aside"), "rgb(119, 85, 51)");
+    assert.equal(await page.locator("textarea").inputValue(), "hello");
     assert.equal(
       await page.evaluate(() => document.adoptedStyleSheets.length),
       1,
@@ -315,6 +320,41 @@ test("composer focus and blur use separate fills, borders and fallback settings"
   await page.evaluate(() => window.__skinLease.stop());
 });
 
+test("new chat composer body lets the themed surface show through", async (t) => {
+  const browser = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <style>
+      .ComposerLayoutRoot-native { --composer-layout-surface-fill: #353535; }
+      .ComposerSurface-native { background-color: var(--composer-layout-surface-fill); }
+    </style>
+    <main class="main-surface"><div role="main">
+      <div data-testid="home-icon"></div>
+      <div data-codex-composer-root data-composer-placement="home">
+        <div class="ComposerLayoutRoot-native" data-composer-surface-variant="default" data-composer-radius-variant="default">
+          <div class="ComposerLayoutBody-native ComposerSurface-native" data-composer-body>
+            <div contenteditable="true" class="ProseMirror"></div>
+          </div>
+        </div>
+      </div>
+    </div></main>`);
+  const bg = (selector) =>
+    page.locator(selector).evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.equal(await bg("[data-composer-body]"), "rgb(53, 53, 53)");
+
+  const theme = { appearance: "dark", colors: { panel: "#142235" }, transparency: { panel: 25 } };
+  const args = [theme, img, read("base.css"), "", "new-chat"];
+  assert.equal(await page.evaluate(`${script}(...${JSON.stringify(args)})`), "applied");
+  assert.equal(await bg('[data-cskin-ds-part="composer"]'), "rgba(20, 34, 53, 0.75)");
+  assert.equal(await bg("[data-composer-body]"), "rgba(0, 0, 0, 0)");
+
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.equal(await bg("[data-composer-body]"), "rgb(53, 53, 53)");
+});
+
 
 test("progress and command colors follow card lifecycle independently", async (t) => {
   const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
@@ -370,4 +410,152 @@ test("wide wallpaper stays visible above an opaque desktop window background", a
     return Math.max(...red) - Math.min(...red);
   }, "data:image/png;base64," + screenshot.toString("base64"));
   assert.ok(contrast > 20, `wallpaper contrast: ${contrast}`);
+});
+
+test("summary colors cover the whole dock and its title without tinting other panels", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>
+    .edge { border-left: 1px solid var(--color-border, #777); }
+    .section-title, .section-title::before { background: #333; }
+  </style><header data-app-shell-titlebar>
+    <div id="title" class="end-0 border-s edge"><div><h2 class="pe-24">摘要</h2></div></div>
+  </header><main class="main-surface"></main>
+  <aside id="summary" data-app-shell-focus-area="right-panel" data-pip-obstacle="thread-summary-panel">
+    <div class="edge"><div data-summary-panel-variant="summary">
+      <section><header class="section-title"><span>来源</span></header></section>
+    </div></div>
+  </aside>
+  <aside id="other" data-app-shell-focus-area="right-panel"><section><header class="section-title">Diff</header></section></aside>`);
+  const theme = {
+    areas: { summaryBg: "#123456", summaryText: "#ffeecc", summaryBorder: "#00ff88" },
+    transparency: { summaryBg: 25 },
+  };
+  const args = [theme, img, read("base.css"), "", "summary"];
+  assert.equal(await page.evaluate(`${script}(...${JSON.stringify(args)})`), "applied");
+  const style = (selector, property) =>
+    page.locator(selector).evaluate((el, key) => getComputedStyle(el)[key], property);
+  for (const selector of ["#summary", "#title"]) {
+    assert.equal(await style(selector, "backgroundColor"), "color(srgb 0.0705882 0.203922 0.337255 / 0.75)");
+  }
+  assert.equal(await style("#title h2", "color"), "rgb(255, 238, 204)");
+  assert.equal(await style("#summary span", "color"), "rgb(255, 238, 204)");
+  assert.equal(await style("#summary .edge", "borderLeftColor"), "rgb(0, 255, 136)");
+  assert.equal(await style("#summary .section-title", "backgroundColor"), "rgba(0, 0, 0, 0)");
+  assert.equal(await style("#other .section-title", "backgroundColor"), "rgb(51, 51, 51)");
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.equal(await style("#summary .section-title", "backgroundColor"), "rgb(51, 51, 51)");
+});
+
+test("conversation navigation colors retain native marker motion and isolate the hover preview", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>
+    #rail {position:absolute;top:50px;right:30px;display:flex;flex-direction:column}
+    #rail button {display:flex;align-items:center;width:36px;height:10px;padding:0;border:0;background:none}
+    .Marker-native {display:flex;width:30px;height:2px;color:#777;opacity:.4}
+    .Marker-native::before {content:"";width:26px;height:100%;background:currentColor;transform:scaleX(.2308);transform-origin:0 center}
+    button[aria-current="true"] .Marker-native {opacity:.6;color:#aaa}
+    button:hover .Marker-native::before {transform:scaleX(1)}
+    #preview {background:#333;color:#eee;border-radius:12px;padding:8px}
+    #unrelated {color:#f00}
+  </style><main class="main-surface"><nav id="rail" data-thread-user-message-navigation-rail-list data-floating-navigation-rail-list>
+    <button id="normal" data-thread-user-message-navigation-item-id="1"><span class="Marker-native"></span></button>
+    <button id="active" data-thread-user-message-navigation-item-id="2" aria-current="true"><span class="Marker-native"></span></button>
+    <button id="bookmark" data-thread-user-message-navigation-item-id="3"><span class="Marker-native" data-bookmarked></span></button>
+  </nav><button id="unrelated"><span>Other</span></button></main>
+  <div id="popup" role="dialog"><div id="preview" data-thread-user-message-navigation-tooltip-preview>
+    <p id="preview-text">Message preview</p><button id="saved" aria-pressed="true">Bookmark</button>
+  </div></div>`);
+  const mount = async (theme, rev) => {
+    assert.equal(await page.evaluate(`${script}(...${JSON.stringify([theme,img,read("base.css"),"",rev])})`), "applied");
+  };
+  const css = (selector, prop, pseudo = null) => page.locator(selector).evaluate((el, [key, pseudo]) => getComputedStyle(el, pseudo)[key], [prop, pseudo]);
+  for (const appearance of ["light", "dark"]) {
+    await mount({ appearance }, appearance);
+    assert.equal(await css("#normal span", "opacity"), "1");
+    const contrast = await page.locator("#normal span").evaluate(el => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      const luminance = color => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0,0,1,1);
+        const rgb = [...ctx.getImageData(0,0,1,1).data].slice(0,3).map(x => {
+          const v=x/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+        });
+        return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
+      };
+      const a=luminance(getComputedStyle(el).color);
+      const b=luminance(getComputedStyle(document.documentElement).getPropertyValue("--cskin-ds-bg").trim());
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    });
+    assert.ok(contrast >= 3, `${appearance} marker contrast: ${contrast}`);
+    assert.notEqual(await css("#normal span", "color"), await css("#active span", "color"));
+  }
+  const theme = { areas: { railMarker:"#456789", railActive:"#89abcd", railHover:"#eeddcc", railBookmark:"#18a456", railPreviewBg:"#224466", railPreviewText:"#ffeecc", railPreviewBorder:"#887766" }, transparency: { railPreviewBg:25, railPreviewBorder:50 } };
+  await mount(theme, "custom-rail");
+  assert.equal(await css("#normal span", "color"), "rgb(69, 103, 137)");
+  assert.equal(await css("#active span", "color"), "rgb(137, 171, 205)");
+  assert.equal(await css("#bookmark span", "color"), "rgb(24, 164, 86)");
+  const normalTransform = await css("#normal span", "transform", "::before");
+  await page.locator("#normal").hover();
+  assert.equal(await css("#normal span", "color"), "rgb(238, 221, 204)");
+  assert.notEqual(await css("#normal span", "transform", "::before"), normalTransform);
+  assert.equal(await css("#active span", "color"), "rgb(69, 103, 137)");
+  await page.mouse.move(1,1);
+  await page.locator("#bookmark").evaluate(el => el.setAttribute("data-scrub-target",""));
+  assert.equal(await css("#bookmark span", "color"), "rgb(238, 221, 204)");
+  await page.locator("#bookmark").evaluate(el => el.removeAttribute("data-scrub-target"));
+  assert.equal(await css("#active span", "color"), "rgb(137, 171, 205)");
+  assert.equal(await css("#preview", "backgroundColor"), "color(srgb 0.133333 0.266667 0.4 / 0.75)");
+  assert.equal(await css("#preview-text", "color"), "rgb(255, 238, 204)");
+  assert.equal(await css("#preview", "outlineColor"), "color(srgb 0.533333 0.466667 0.4 / 0.5)");
+  assert.equal(await css("#saved", "color"), "rgb(24, 164, 86)");
+  assert.equal(await css("#popup", "backgroundColor"), "rgba(0, 0, 0, 0)");
+  assert.equal(await css("#unrelated", "color"), "rgb(255, 0, 0)");
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.equal(await css("#normal span", "opacity"), "0.4");
+  assert.equal(await css("#preview", "backgroundColor"), "rgb(51, 51, 51)");
+});
+
+test("wallpaper layouts work on the wide and conversation surfaces", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<main class="main-surface" style="min-height:300px">Chat</main>');
+  const square = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 40;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#18a456";
+    ctx.fillRect(0, 0, 40, 40);
+    return canvas.toDataURL();
+  });
+  const mount = async (layout, source = square) => {
+    const theme = { art: { taskMode: "full" }, wall: { layout } };
+    const args = [theme, source, read("base.css"), "", layout || "old"];
+    assert.equal(await page.evaluate(`${script}(...${JSON.stringify(args)})`), "applied");
+    await page.waitForSelector('html[data-cskin-art-ready="true"]', { state: "attached", timeout: 5000 });
+  };
+  const wallpaper = (selector) => page.locator(selector).evaluate((el) => {
+    const css = getComputedStyle(el, "::before");
+    const last = (value) => value.split(",").at(-1).trim();
+    return [
+      css.backgroundImage.includes("url("),
+      last(css.backgroundSize),
+      last(css.backgroundRepeat),
+      last(css.backgroundPosition),
+    ];
+  });
+  for (const [layout, size] of [["stretch", "100% 100%"], ["center", "auto"], ["contain", "contain"]]) {
+    await mount(layout);
+    assert.deepEqual(await wallpaper("main"), [true, size, "no-repeat", "50% 50%"]);
+  }
+  await mount("tile");
+  assert.deepEqual(await wallpaper("main"), [true, "auto", "repeat", "0% 0%"]);
+  await mount("tile", img);
+  assert.deepEqual(await wallpaper("body"), [true, "auto", "repeat", "0% 0%"]);
+  await mount();
+  assert.deepEqual((await wallpaper("main")).slice(0, 3), [true, "cover", "no-repeat"]);
 });

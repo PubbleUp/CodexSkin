@@ -1,6 +1,8 @@
-(lease = 22000) => {
+(lease = 22000, revision = '') => {
   if (!document.body || !document.head) return { ready: false, rows: 0 };
-  if (window.__cskinSessionDelete) return window.__cskinSessionDelete.beat();
+  const previous = window.__cskinSessionDelete;
+  if (previous?.revision === revision) return previous.beat();
+  previous?.stop();
 
   const idAttr = 'data-app-action-sidebar-thread-id';
   const hostAttr = 'data-app-action-sidebar-thread-host-id';
@@ -8,6 +10,7 @@
   const disabledAttr = 'data-sidebar-thread-actions-disabled';
   const rowSelector = `[${idAttr}]`;
   const owned = 'data-cskin-session-delete-row';
+  const titleWidth = '--cskin-session-delete-title-width';
   const plus = '.codex-delete-button, [data-codex-plus-row-action="builtin:session-delete:rowAction:session-delete"]';
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const controls = new AbortController();
@@ -16,9 +19,14 @@
 
   const style = document.createElement('style');
   style.textContent = `@layer codexSkinSessionDelete {
+    [${owned}] { position:relative }
     [${owned}] :is(${plus}) { visibility:hidden!important; opacity:0!important; pointer-events:none!important }
+    [${owned}]:has([data-cskin-session-delete-button]:not([hidden])) [data-thread-title] {
+      max-width:var(${titleWidth}, 100%)!important;
+    }
+    [${owned}] .codex-session-actions:has(> [data-cskin-session-delete-button]:not([hidden])) { opacity:1!important }
     [data-cskin-session-delete-button] {
-      all:initial!important; position:fixed!important; display:grid!important; place-items:center!important;
+      all:initial!important; position:absolute!important; display:grid!important; place-items:center!important;
       width:24px!important; height:24px!important; z-index:50!important; border-radius:6px!important;
       color:var(--color-text-secondary, CanvasText)!important; cursor:pointer!important; -webkit-app-region:no-drag!important;
     }
@@ -129,7 +137,6 @@
   function scan() {
     if (!native) return;
     if (!style.isConnected) document.head.append(style);
-    if (!button.isConnected) document.body.append(button);
     const rows = new Set();
     for (const row of document.querySelectorAll(rowSelector)) {
       if (!eligible(row)) continue;
@@ -144,19 +151,36 @@
 
   function position() {
     const row = hover?.isConnected ? hover : focus?.isConnected ? focus : document.querySelector(`${rowSelector}:hover`);
-    current = tracked.has(row) ? row : null;
+    const next = tracked.has(row) ? row : null;
+    if (current !== next) current?.style.removeProperty(titleWidth);
+    current = next;
     const bounds = current?.getBoundingClientRect();
     if (!bounds?.width || !bounds.height || bounds.bottom < 0 || bounds.top >= innerHeight) {
+      current?.style.removeProperty(titleWidth);
       button.hidden = true;
+      button.remove();
       return;
     }
     const slot = current.querySelector(plus)?.getBoundingClientRect();
-    const nativeButtons = [...current.querySelectorAll('button')].map(el => el.getBoundingClientRect())
+    const nativeButtons = [...current.querySelectorAll('button')].filter(el => el !== button).map(el => el.getBoundingClientRect())
       .filter(rect => rect.width > 0 && rect.width <= 34 && rect.left > bounds.right - 85 && rect.right <= bounds.right);
-    const right = Math.min(bounds.right - 4, ...nativeButtons.map(rect => rect.left - 2));
+    // Keep the shortcut within the row so the host's :hover title and action layout stays active.
+    // Reuse Codex++'s action group when present so its layout scan doesn't count our button as a native action.
+    const group = current.querySelector('.codex-session-actions');
+    const groupBounds = group?.getBoundingClientRect();
+    const holder = groupBounds?.width ? group : current;
+    const anchor = holder === group ? groupBounds : bounds;
+    const right = Math.min(bounds.right - 4, ...(groupBounds?.width ? [groupBounds.left - 2] : []), ...nativeButtons.map(rect => rect.left - 2));
     const x = slot?.width ? slot.left + (slot.width - 24) / 2 : right - 24;
-    button.style.setProperty('left', `${Math.max(bounds.left, x)}px`, 'important');
-    button.style.setProperty('top', `${bounds.top + (bounds.height - 24) / 2}px`, 'important');
+    const left = Math.max(bounds.left, x);
+    const title = current.querySelector('[data-thread-title]');
+    if (title) {
+      const width = `${Math.max(0, left - title.getBoundingClientRect().left - 4)}px`;
+      if (current.style.getPropertyValue(titleWidth) !== width) current.style.setProperty(titleWidth, width);
+    }
+    button.style.setProperty('left', `${left - anchor.left - holder.clientLeft}px`, 'important');
+    button.style.setProperty('top', `${bounds.top + (bounds.height - 24) / 2 - anchor.top - holder.clientTop}px`, 'important');
+    if (button.parentElement !== holder) holder.append(button);
     button.hidden = false;
   }
 
@@ -190,12 +214,11 @@
   }
 
   on('pointerover', event => {
-    if (button.contains(event.target)) return;
     hover = rowFor(event.target);
     position();
   });
   on('pointerout', event => {
-    if (button.contains(event.relatedTarget) || rowFor(event.relatedTarget) === hover) return;
+    if (rowFor(event.relatedTarget) === hover) return;
     hover = null;
     position();
   });
@@ -234,6 +257,7 @@
     changes.disconnect();
     for (const row of tracked) row.removeAttribute(owned);
     tracked.clear();
+    current?.style.removeProperty(titleWidth);
     button.remove();
     style.remove();
     notice.remove();
@@ -248,6 +272,6 @@
     return { ready: !!native, rows: tracked.size };
   }
 
-  window.__cskinSessionDelete = { beat, stop };
+  window.__cskinSessionDelete = { revision, beat, stop };
   return beat();
 }
