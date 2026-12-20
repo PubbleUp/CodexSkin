@@ -1,0 +1,715 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod dream_skin;
+mod dream_skin_community;
+mod dream_skin_library;
+mod dream_skin_market;
+mod dream_skin_package;
+mod settings;
+mod assets {
+    pub fn dream_skin_default_image() -> (&'static str, &'static [u8]) {
+        ("image/png", include_bytes!("../icons/icon.png"))
+    }
+}
+fn builtin(id: &str) -> bool {
+    matches!(id, "mist-day" | "mist-night")
+}
+fn check_image(b: &[u8]) -> anyhow::Result<()> {
+    let (x, y) = image::ImageReader::new(std::io::Cursor::new(b))
+        .with_guessed_format()?
+        .into_dimensions()?;
+    anyhow::ensure!(
+        x > 0 && y > 0 && u64::from(x) * u64::from(y) <= 48000000,
+        "图片尺寸不受支持"
+    );
+    image::load_from_memory(b)?;
+    Ok(())
+}
+#[tokio::test]
+#[ignore]
+async fn catalogs() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    let (a, b) = tokio::join!(
+        dream_skin_community::load_community_catalog(p),
+        dream_skin_market::load_market(p)
+    );
+    let community = async {
+        let c = a?;
+        println!("community: {}", c.items.len());
+        let t = c.items.iter().find(|t| t.apply_compatible).unwrap();
+        dream_skin_community::install_community_theme(p, &t.id).await
+    };
+    let market = async {
+        let m = b?;
+        println!("market: {}", m.manifest.themes.len());
+        dream_skin_market::install_market_theme(p, &m.manifest.themes[0]).await
+    };
+    let (a, b) = tokio::join!(community, market);
+    println!("{a:?} {b:?}");
+    assert!(a.is_ok() && b.is_ok());
+}
+
+mod connection;
+mod profile_sync;
+mod packages;
+use anyhow::{Context, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dream_skin_library as library;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, tray::TrayIconBuilder};
+use tauri_plugin_autostart::ManagerExt;
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(default)]
+struct Prefs {
+    profile: LocalProfile,
+    enabled: bool,
+    session_delete: bool,
+    chat_center: bool,
+    chat_width: u16,
+    follow: bool,
+    day: String,
+    night: String,
+    selected: String,
+    port: u16,
+    takeover: bool,
+    silent: bool,
+    executable: String,
+    appearance: String,
+    #[serde(rename = "autoUpdate")]
+    auto_update: bool,
+}
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct LocalProfile {
+    sync_plus: bool,
+    enabled: bool,
+    name: String,
+    username: String,
+    email: String,
+    avatar: String,
+}
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            session_delete: false,
+            profile: LocalProfile::default(),
+            chat_center: false,
+            chat_width: 1400,
+            follow: true,
+            day: "mist-day".into(),
+            night: "mist-night".into(),
+            selected: "mist-day".into(),
+            port: 9229,
+            takeover: true,
+            silent: true,
+            executable: String::new(),
+            appearance: "auto".into(),
+            auto_update: true,
+        }
+    }
+}
+impl Prefs {
+    fn current(&self, dark: bool) -> &str {
+        if !self.follow {
+            &self.selected
+        } else if dark {
+            &self.night
+        } else {
+            &self.day
+        }
+    }
+}
+mod tray;
+struct Store {
+    dir: PathBuf,
+    prefs: Mutex<Prefs>,
+    http: reqwest::Client,
+    instance: String,
+    revision: AtomicU64,
+    monitor: tokio::sync::Mutex<connection::Monitor>,
+    wake: tokio::sync::Notify,
+    mutate: tokio::sync::Mutex<()>,
+    isolated: bool,
+}
+fn fresh() -> String {
+    format!("skin-{}", uuid::Uuid::new_v4().simple())
+}
+fn system_dark(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    if let Some(v) = dream_skin::windows_apps_dark() {
+        return v;
+    }
+    app.get_webview_window("main").and_then(|w| w.theme().ok()) == Some(tauri::Theme::Dark)
+}
+fn media(path: &str) -> anyhow::Result<String> {
+    let file = Path::new(path);
+    ensure!(
+        file.symlink_metadata()?.is_file() && file.metadata()?.len() <= 16 * 1024 * 1024,
+        "媒体无效或超过 16 MiB"
+    );
+    let bytes = fs::read(file)?;
+    let ext = file.extension().and_then(|v| v.to_str()).unwrap_or("");
+    let mime = if let Some(m) = dream_skin::video_mime(ext) {
+        dream_skin::validate_skin_video(&bytes, ext)?;
+        m
+    } else {
+        image::guess_format(&bytes)?.to_mime_type()
+    };
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+fn seed(dir: &Path) -> anyhow::Result<()> {
+    for (id, name, mode, data, colors) in [
+        (
+            "mist-day",
+            "雾色青山",
+            "light",
+            include_bytes!("../../public/day.jpg").as_slice(),
+            [
+                "#edf4f0", "#f8fcfa", "#dcece5", "#22725f", "#408b71", "#93b7ab", "#226f68",
+                "#173e36", "#50786b", "#aec9be",
+            ],
+        ),
+        (
+            "mist-night",
+            "月落深海",
+            "dark",
+            include_bytes!("../../public/night.jpg").as_slice(),
+            [
+                "#101b2d", "#1b2c42", "#263956", "#94d7ec", "#a0c4f3", "#89a4c7", "#acc5fa",
+                "#eaf4ff", "#abc1d6", "#39516c",
+            ],
+        ),
+    ] {
+        let dst = dir.join("dream-skin/themes").join(id);
+        if !dst.join("theme.json").exists() {
+            let palette: serde_json::Map<_, _> = [
+                "background",
+                "panel",
+                "panelAlt",
+                "accent",
+                "accentAlt",
+                "secondary",
+                "highlight",
+                "text",
+                "muted",
+                "line",
+            ]
+            .iter()
+            .zip(colors)
+            .map(|(k, v)| (k.to_string(), json!(v)))
+            .collect();
+            settings::atomic_write(&dst.join("image.jpg"), data)?;
+            settings::atomic_write(
+                &dst.join("theme.json"),
+                &serde_json::to_vec(
+                    &json!({"id":id,"name":name,"appearance":mode,"colors":palette,"art":{"taskMode":"full"},"userTransparency":44}),
+                )?,
+            )?;
+        }
+    }
+    Ok(())
+}
+fn list(dir: &Path) -> anyhow::Result<Vec<Value>> {
+    let mut items = vec![];
+    for entry in fs::read_dir(dir.join("dream-skin/themes"))?.flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if let Ok(t) = library::load_stored_dream_skin_theme(dir, &id) {
+            items.push(json!({"id":id,"name":t.config.name,"builtin":builtin(&id),"appearance":t.config.extra_fields.get("appearance")}))
+        }
+    }
+    items.sort_by_key(|v| (v["builtin"] != true, v["id"].to_string()));
+    Ok(items)
+}
+fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
+    let themes = if folder.ends_with("dream-skin/themes") {
+        folder.to_owned()
+    } else if folder.ends_with("dream-skin") {
+        folder.join("themes")
+    } else {
+        folder.join("dream-skin/themes")
+    };
+    let base = themes
+        .parent()
+        .and_then(|p| p.parent())
+        .context("请选择 Codex++ 的 dream-skin/themes")?;
+    ensure!(
+        themes.canonicalize()? != dir.join("dream-skin/themes").canonicalize()?,
+        "不能导入自身主题库"
+    );
+    let mut count = 0;
+    for entry in fs::read_dir(&themes)?.flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if let Ok(mut d) = library::load_stored_dream_skin_theme(base, &id) {
+            d.config.id = fresh();
+            library::save_dream_skin_theme(dir, &d)?;
+            count += 1;
+        }
+    }
+    ensure!(count > 0, "未发现兼容的主题");
+    Ok(count)
+}
+fn launch(pref: &Prefs) -> anyhow::Result<()> {
+    let mut exe = PathBuf::from(&pref.executable);
+    #[cfg(target_os = "macos")]
+    {
+        if exe.as_os_str().is_empty() {
+            exe = "/Applications/Codex.app".into()
+        }
+        if exe.ends_with("Codex.app") {
+            exe = exe.join("Contents/MacOS/Codex");
+        }
+    }
+    #[cfg(windows)]
+    if exe.as_os_str().is_empty() {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation",
+            ])
+            .output()?;
+        let install = String::from_utf8_lossy(&output.stdout);
+        if !install.trim().is_empty() {
+            exe = Path::new(install.trim()).join("app/Codex.exe")
+        }
+    }
+    ensure!(
+        exe.is_absolute()
+            && exe.is_file()
+            && exe.file_name().is_some_and(|n| matches!(
+                n.to_string_lossy().to_lowercase().as_str(),
+                "codex.exe" | "codex"
+            )),
+        "请选择原生 Codex 桌面程序"
+    );
+    std::process::Command::new(exe)
+        .arg("--remote-debugging-address=127.0.0.1")
+        .arg(format!("--remote-debugging-port={}", pref.port))
+        .spawn()?;
+    Ok(())
+}
+async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyhow::Result<Value> {
+    let dir = &state.dir;
+    let id = v["id"].as_str().unwrap_or_default();
+    let path = Path::new(v["path"].as_str().unwrap_or_default());
+    let load = || library::load_stored_dream_skin_theme(dir, id);
+    let _lock = if matches!(
+        action,
+        "save" | "import" | "install" | "delete" | "plus" | "prefs" | "thumbnail"
+    ) {
+        Some(state.mutate.lock().await)
+    } else {
+        None
+    };
+    let pref = state.prefs.lock().unwrap().clone();
+    let result = match action {
+        "popup" => {
+            let popup = app.state::<tray::Popup>();
+            return Ok(
+                json!({"menu":popup.menu.load(Ordering::Relaxed),"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some()}),
+            );
+        }
+        "tray_action" => {
+            tray::hide(app);
+            tray_action(app, v["key"].as_str().unwrap_or_default());
+            return Ok(Value::Null);
+        }
+        "tray_rendered" if state.isolated => {
+            settings::atomic_write(
+                &dir.join(if v["menu"] == true {
+                    "menu.json"
+                } else {
+                    "quick.json"
+                }),
+                &serde_json::to_vec(&v)?,
+            )?;
+            return Ok(Value::Null);
+        }
+        "overview" => {
+            return Ok(
+                json!({"themes":list(dir)?,"prefs":pref,"dark":system_dark(app),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
+            );
+        }
+        "check" | "apply" => {
+            return Ok(state
+                .monitor
+                .lock()
+                .await
+                .sync(app, state, action == "apply", false)
+                .await);
+        }
+        "prefs" => {
+            let mut patch = serde_json::to_value(&pref)?;
+            for (key, value) in v.as_object().context("设置应为对象")? {
+                patch[key] = value.clone()
+            }
+            let p: Prefs = serde_json::from_value(patch)?;
+            let profile = &p.profile;
+            ensure!(profile.name.chars().count() <= 64 && profile.username.chars().count() <= 64 && profile.email.len() <= 1024, "账号资料过长");
+            if !profile.avatar.is_empty() {
+                ensure!(profile.avatar.len() <= 200000, "头像过大");
+                let png = profile.avatar.strip_prefix(concat!("data:", "image/png;base64,")).context("头像格式错误")?;
+                let bytes = STANDARD.decode(png)?;
+                ensure!(image::guess_format(&bytes)? == image::ImageFormat::Png && image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png).into_dimensions()? == (160,160), "头像格式错误");
+            }
+            ensure!((320..=7680).contains(&p.chat_width), "对话宽度范围 320–7680 px");
+            ensure!(p.port >= 1024, "端口范围 1024–65535");
+            for key in [&p.day, &p.night, &p.selected] {
+                library::load_stored_dream_skin_theme(dir, key)?;
+            }
+            settings::atomic_write(&dir.join("settings.json"), &serde_json::to_vec_pretty(&p)?)?;
+            *state.prefs.lock().unwrap() = p.clone();
+            let _ = app.emit("prefs-changed", &p);
+            json!(true)
+        }
+        "load" => return Ok(serde_json::to_value(load()?.config)?),
+        "editor_defaults" => return Ok(serde_json::to_value(library::editor_defaults(&load()?)?)?),
+        "choose" => {
+            let tmp = tempfile::tempdir_in(dir)?;
+            let file =
+                dream_skin::prepare_dream_skin_image_for_directory(path, tmp.path(), "preview")?;
+            return Ok(json!(media(file.to_str().unwrap_or_default())?));
+        }
+        "media" => return Ok(json!(media(&load()?.image_path)?)),
+        "thumbnail" => {
+            let draft = load()?;
+            let file = Path::new(&draft.image_path);
+            if dream_skin::video_mime(file.extension().and_then(|s| s.to_str()).unwrap_or(""))
+                .is_some()
+            {
+                return Ok(json!("video"));
+            }
+            let thumb = dir.join("thumbs").join(format!("{id}.jpg"));
+            if !thumb.exists() || thumb.metadata()?.modified()? < file.metadata()?.modified()? {
+                let mut b = std::io::Cursor::new(vec![]);
+                image::open(file)?
+                    .thumbnail(540, 320)
+                    .write_to(&mut b, image::ImageFormat::Jpeg)?;
+                settings::atomic_write(&thumb, &b.into_inner())?;
+            }
+            return Ok(json!(media(thumb.to_str().unwrap_or_default())?));
+        }
+        "save" => {
+            let mut config: settings::DreamSkinThemeConfig =
+                serde_json::from_value(v["config"].clone())?;
+            let source = if id.is_empty() { None } else { Some(load()?) };
+            let defaults = match &source {
+                Some(_) if v["copy"] == true => config.clone(),
+                Some(theme) => library::editor_defaults(theme)?,
+                None => config.clone(),
+            };
+            config.id = if id.is_empty() || builtin(id) || v["copy"] == true {
+                fresh()
+            } else {
+                id.to_string()
+            };
+            let image_path = if !path.as_os_str().is_empty() {
+                path.to_string_lossy().into_owned()
+            } else {
+                source.context("请选择壁纸")?.image_path
+            };
+            json!(
+                library::save_with_defaults(
+                    dir,
+                    &library::DreamSkinThemeDraft {
+                        config,
+                        image_path,
+                        builtin: false
+                    },
+                    Some(&defaults)
+                )?
+                .id
+            )
+        }
+        "plus" => json!(import_plus(dir, path)?),
+        "import" => json!(packages::import(dir, path)?),
+        "export" => {
+            packages::export(dir, id, path, v["full"] == true)?;
+            return Ok(json!(true));
+        }
+        "delete" => {
+            ensure!(
+                ![pref.day.as_str(), &pref.night, &pref.selected].contains(&id),
+                "请先替换日间、夜间或手动选中的主题"
+            );
+            library::delete_dream_skin_theme(dir, id, None)?;
+            json!(true)
+        }
+        "market" => {
+            let m = dream_skin_market::load_market(dir).await?;
+            return Ok(json!({"items":m.manifest.themes,"warning":m.warning,"cached":m.cached}));
+        }
+        "community" => {
+            return Ok(serde_json::to_value(
+                dream_skin_community::load_community_catalog(dir).await?,
+            )?);
+        }
+        "install" => {
+            let item = if v["source"] == "community" {
+                dream_skin_community::install_community_theme(dir, id).await?
+            } else {
+                let m = dream_skin_market::load_market(dir).await?;
+                let t = m
+                    .manifest
+                    .themes
+                    .iter()
+                    .find(|t| t.id == id)
+                    .context("市场条目不存在")?;
+                dream_skin_market::install_market_theme(dir, t).await?
+            };
+            // Installing only changes the library: never request activation or a live reload.
+            return Ok(json!(item.id));
+        }
+        "release" => {
+            let url = "https://github.com/PubbleUp/CodexSkin/releases/latest";
+            #[cfg(windows)]
+            std::process::Command::new("explorer.exe")
+                .arg(url)
+                .spawn()?;
+            #[cfg(target_os = "macos")]
+            std::process::Command::new("/usr/bin/open")
+                .arg(url)
+                .spawn()?;
+            return Ok(Value::Null);
+        }
+        "startup" if !state.isolated => {
+            if v["on"] == true {
+                app.autolaunch().enable()?
+            } else {
+                app.autolaunch().disable()?
+            }
+            return Ok(json!(true));
+        }
+        "launch" if !state.isolated => {
+            launch(&pref)?;
+            return Ok(json!(true));
+        }
+        "smoke" if state.isolated => {
+            ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
+            let window = app.get_webview_window("main").context("主窗口缺失")?;
+            let launched_silently = std::env::args().any(|a| a == "--background") && pref.silent;
+            ensure!(
+                window.is_visible()? != launched_silently,
+                "静默启动状态不符"
+            );
+            if launched_silently {
+                show(app);
+            }
+            tokio::time::sleep(Duration::from_millis(140)).await;
+            verify_resident_window(app).await?;
+            tray::verify(app, dir).await?;
+            let mut saved = pref.clone();
+            saved.silent = false;
+            let previous = saved.selected.starts_with("skin-");
+            if previous {
+                let theme = library::load_stored_dream_skin_theme(dir, &saved.selected)?;
+                ensure!(
+                    theme.config.name == "隔离测试主题" && saved.enabled && !saved.follow,
+                    "重启状态错误"
+                );
+                saved.enabled = false;
+            } else {
+                let mut d = library::load_stored_dream_skin_theme(dir, "mist-day")?;
+                d.config.name = "隔离测试主题".into();
+                d.config.id = fresh();
+                let t = library::save_dream_skin_theme(dir, &d)?;
+                saved.selected = t.id;
+                saved.enabled = true;
+                saved.follow = false;
+            }
+            settings::atomic_write(
+                &dir.join("settings.json"),
+                &serde_json::to_vec_pretty(&saved)?,
+            )?;
+            *state.prefs.lock().unwrap() = saved;
+            return Ok(json!(previous));
+        }
+        "ready" => {
+            if state.isolated {
+                settings::atomic_write(&dir.join("ready.json"), &serde_json::to_vec(&v)?)?;
+            }
+            return Ok(Value::Null);
+        }
+        "smoke_exit" if state.isolated && std::env::var_os("CODEX_SKIN_SMOKE").is_some() => {
+            tray_action(app, "exit");
+            return Ok(Value::Null);
+        }
+        _ => bail!("不可用的操作"),
+    };
+    state.revision.fetch_add(1, Ordering::Relaxed);
+    state.wake.notify_one();
+    Ok(result)
+}
+#[tauri::command]
+async fn api(
+    app: AppHandle,
+    state: tauri::State<'_, Store>,
+    action: String,
+    data: Value,
+) -> Result<Value, String> {
+    let result = handle(&app, &state, &action, data).await;
+    if state.isolated
+        && let Err(e) = &result
+    {
+        let _ = fs::write(state.dir.join("failure.txt"), format!("{action}: {e:#}"));
+    }
+    result.map_err(|e| format!("{e:#}"))
+}
+fn show(app: &AppHandle) {
+    tray::hide(app);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+fn quit(app: &AppHandle) {
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let s = a.state::<Store>();
+        let _ = tokio::time::timeout(Duration::from_secs(4), async {
+            s.monitor.lock().await.sync(&a, &s, false, true).await
+        })
+        .await;
+        a.exit(0);
+    });
+}
+const TRAY_ID: &str = "codex-skin-workbench";
+
+fn tray_action(app: &AppHandle, action: &str) {
+    match action {
+        "open" => show(app),
+        "exit" => quit(app),
+        _ => {}
+    }
+}
+
+async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
+    let window = app.get_webview_window("main").context("窗口未创建")?;
+    #[cfg(target_os = "windows")]
+    {
+        window.minimize()?;
+        for _ in 0..50 {
+            if window.is_minimized()? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        // Allow the native resize event to finish before checking for a hidden window.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ensure!(
+            window.is_minimized()? && window.is_visible()?,
+            "最小化时主窗口被隐藏"
+        );
+        window.unminimize()?;
+        for _ in 0..50 {
+            if !window.is_minimized()? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        ensure!(
+            window.is_visible()? && !window.is_minimized()?,
+            "主窗口无法从最小化恢复"
+        );
+    }
+    window.close()?;
+    for _ in 0..50 {
+        if !window.is_visible()? {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    ensure!(
+        !window.is_visible()? && app.tray_by_id(TRAY_ID).is_some(),
+        "关闭后未保留托盘"
+    );
+    tray_action(app, "open");
+    for _ in 0..50 {
+        if window.is_visible()? && !window.is_minimized()? {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    bail!("从托盘重新打开失败")
+}
+
+mod updater;
+fn main() {
+    let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
+    let mut builder = tauri::Builder::default();
+    if isolated.is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|a, args, _| {
+            if !args.iter().any(|arg| arg == "--background") {
+                show(a)
+            }
+        }));
+    }
+    builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updater::Pending::default()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build()).invoke_handler(tauri::generate_handler![api,updater::check_update,updater::install_update]).setup(move|app|{
+ let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
+ app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
+ tray::install(app)?;
+ let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
+ tauri::async_runtime::spawn(async move{let s=a.state::<Store>();loop{let report=s.monitor.lock().await.sync(&a,&s,false,false).await;let _=a.emit("status",report);tokio::select!{_=tokio::time::sleep(Duration::from_secs(5))=>{},_=s.wake.notified()=>{}}}});Ok(())
+ })
+ .on_window_event(|w,event|{
+    match event {
+        tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{if std::env::var_os("CODEX_SKIN_SMOKE").is_none() || !w.state::<Store>().isolated {let _=w.hide();}}
+        tauri::WindowEvent::CloseRequested {api,..}=>{
+            api.prevent_close();
+            let _=w.hide();
+        }
+        tauri::WindowEvent::ThemeChanged(_)=>{
+            if let Some(state)=w.try_state::<Store>(){state.wake.notify_one();}
+        }
+        _=>{}
+    }
+ })
+ .build(tauri::generate_context!()).expect("无法启动 Codex Skin")
+ .run(|app,event|match event{
+    tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
+        api.prevent_exit();
+        if let Some(w)=app.get_webview_window("main"){let _=w.hide();}
+    }
+    #[cfg(target_os="macos")]
+    tauri::RunEvent::Reopen{..}=>show(app),
+    _=>{}
+ });
+}
+#[test]
+fn roundtrip() -> anyhow::Result<()> {
+    let a = tempfile::tempdir()?;
+    let b = tempfile::tempdir()?;
+    seed(a.path())?;
+    let mut draft = library::load_stored_dream_skin_theme(a.path(), "mist-day")?;
+    draft.config.id = fresh();
+    draft
+        .config
+        .extra_fields
+        .insert("wall".into(), json!({"scale":128}));
+    let t = library::save_dream_skin_theme(a.path(), &draft)?;
+    for full in [false, true] {
+        let file = a.path().join(if full { "test.cskin" } else { "test.zip" });
+        packages::export(a.path(), &t.id, &file, full)?;
+        let id = packages::import(b.path(), &file)?;
+        let copy = library::load_stored_dream_skin_theme(b.path(), &id)?;
+        assert_eq!(copy.config.name, t.name);
+        if full {
+            assert_eq!(copy.config.extra_fields["wall"]["scale"], 128)
+        }
+    }
+    Ok(())
+}
