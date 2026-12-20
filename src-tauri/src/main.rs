@@ -251,6 +251,7 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
         let id = entry.file_name().to_string_lossy().into_owned();
         if let Ok(mut d) = library::load_stored_dream_skin_theme(base, &id) {
             d.config.id = fresh();
+            packages::mark_independent(&mut d.config);
             library::save_dream_skin_theme(dir, &d)?;
             count += 1;
         }
@@ -301,6 +302,38 @@ fn launch(pref: &Prefs) -> anyhow::Result<()> {
         .spawn()?;
     Ok(())
 }
+async fn finish_import(
+    app: &AppHandle,
+    state: &Store,
+    pref: &Prefs,
+    imported: packages::ImportedTheme,
+) -> anyhow::Result<Value> {
+    // Serialize the settings migration and live refresh with the monitor, so
+    // an older in-flight sync cannot undo the replacement after import returns.
+    let mut monitor = state.monitor.lock().await;
+    let next = imported.remap_prefs(pref);
+    if let Some(next) = &next {
+        settings::atomic_write(&state.dir.join("settings.json"), &serde_json::to_vec_pretty(next)?)?;
+        *state.prefs.lock().unwrap() = next.clone();
+        let _ = app.emit("prefs-changed", next);
+    }
+    let merged = imported.remove_aliases(&state.dir)?;
+    let current = next.as_ref().unwrap_or(pref);
+    let refresh = imported.affects_current(pref, system_dark(app));
+    if [&current.day, &current.night, &current.selected].contains(&&imported.id) {
+        state.revision.fetch_add(1, Ordering::Relaxed);
+        state.wake.notify_one();
+    }
+    let live = if refresh {
+        let report = monitor.sync(app, state, false, false).await;
+        let _ = app.emit("status", &report);
+        Some(report)
+    } else {
+        None
+    };
+    Ok(json!({"id": imported.id, "updated": imported.updated, "merged": merged, "live": live}))
+}
+
 async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyhow::Result<Value> {
     let dir = &state.dir;
     let id = v["id"].as_str().unwrap_or_default();
@@ -416,6 +449,13 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             } else {
                 id.to_string()
             };
+            if let Some(original) = &source {
+                if config.id == original.config.id {
+                    packages::preserve_source(&mut config, original)?;
+                } else {
+                    packages::mark_independent(&mut config);
+                }
+            }
             let image_path = if !path.as_os_str().is_empty() {
                 path.to_string_lossy().into_owned()
             } else {
@@ -435,7 +475,10 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             )
         }
         "plus" => json!(import_plus(dir, path)?),
-        "import" => json!(packages::import(dir, path)?),
+        "import" => {
+            let imported = packages::import(dir, path)?;
+            return finish_import(app, state, &pref, imported).await;
+        }
         "export" => {
             packages::export(dir, id, path, v["full"] == true)?;
             return Ok(json!(true));
@@ -458,7 +501,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             )?);
         }
         "install" => {
-            let item = if v["source"] == "community" {
+            let imported = if v["source"] == "community" {
                 dream_skin_community::install_community_theme(dir, id).await?
             } else {
                 let m = dream_skin_market::load_market(dir).await?;
@@ -468,10 +511,10 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                     .iter()
                     .find(|t| t.id == id)
                     .context("市场条目不存在")?;
-                dream_skin_market::install_market_theme(dir, t).await?
+                let item = dream_skin_market::install_market_theme(dir, t).await?;
+                packages::ImportedTheme::installed(item.id, t.installed)
             };
-            // Installing only changes the library: never request activation or a live reload.
-            return Ok(json!(item.id));
+            return finish_import(app, state, &pref, imported).await;
         }
         "release" => {
             let url = "https://github.com/PubbleUp/CodexSkin/releases/latest";
@@ -704,8 +747,9 @@ fn roundtrip() -> anyhow::Result<()> {
     for full in [false, true] {
         let file = a.path().join(if full { "test.cskin" } else { "test.zip" });
         packages::export(a.path(), &t.id, &file, full)?;
-        let id = packages::import(b.path(), &file)?;
-        let copy = library::load_stored_dream_skin_theme(b.path(), &id)?;
+        let imported = packages::import(b.path(), &file)?;
+        assert_eq!(imported.id, t.id);
+        let copy = library::load_stored_dream_skin_theme(b.path(), &imported.id)?;
         assert_eq!(copy.config.name, t.name);
         if full {
             assert_eq!(copy.config.extra_fields["wall"]["scale"], 128)

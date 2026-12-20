@@ -71,7 +71,7 @@ fn supported_image_extension(path: &Path) -> bool {
         })
 }
 
-fn valid_theme_id(value: &str) -> bool {
+pub(crate) fn valid_theme_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     (1..=64).contains(&bytes.len())
         && bytes[0].is_ascii_alphanumeric()
@@ -80,7 +80,7 @@ fn valid_theme_id(value: &str) -> bool {
         })
 }
 
-const EDITOR_DEFAULTS: &str = "editor-defaults.json";
+pub(crate) const EDITOR_DEFAULTS: &str = "editor-defaults.json";
 
 pub fn editor_defaults(theme: &DreamSkinThemeDraft) -> anyhow::Result<DreamSkinThemeConfig> {
     let path = Path::new(&theme.image_path).with_file_name(EDITOR_DEFAULTS);
@@ -406,7 +406,7 @@ fn replace_theme_directory(staging: &Path, target: &Path, suffix: &str) -> anyho
     Ok(())
 }
 
-fn ensure_known_theme_directory(directory: &Path) -> anyhow::Result<()> {
+pub(crate) fn ensure_known_theme_directory(directory: &Path) -> anyhow::Result<()> {
     for entry in std::fs::read_dir(directory)? {
         let path = entry?.path();
         let name = path

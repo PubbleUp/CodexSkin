@@ -45,6 +45,12 @@ import {
 import "./style.css";
 type Dict = Record<string, any>;
 type Theme = { id: string; name: string; builtin: boolean; appearance: string };
+type ImportedTheme = {
+  id: string;
+  updated: boolean;
+  merged: number;
+  live: Dict | null;
+};
 type Model = {
   themes: Theme[];
   prefs: Dict;
@@ -1056,6 +1062,21 @@ function App() {
       setSaving(false);
     }
   }
+  function importNotice(imported: ImportedTheme, installed = false) {
+    const { live, updated, merged, id } = imported;
+    let message = updated ? "已更新主题" : installed ? "已安装，请到「我的主题」中应用" : "导入成功";
+    if (live) {
+      report(live);
+      if (live.current === id) {
+        message = live.applied > 0 && live.applied === live.total
+          ? "已更新并应用主题"
+          : live.applied > 0
+            ? `已更新主题，${live.applied}/${live.total} 个窗口已生效`
+            : "已更新主题，等待 Codex 应用";
+      }
+    }
+    toast(message + (merged ? `，合并 ${merged} 个旧版记录` : ""));
+  }
   async function importFile(plus = false) {
     const f = await open(
       plus
@@ -1067,10 +1088,22 @@ function App() {
           },
     );
     if (!f) return;
-    await task("正在复制并校验…", async () => {
-      const id = await api(plus ? "plus" : "import", { path: f });
+    await task("正在导入并更新主题…", async () => {
+      if (plus) {
+        const count = await api("plus", { path: f });
+        await reload();
+        tick((v) => v + 1);
+        toast(`已复制 ${count} 个主题`);
+        return;
+      }
+      const imported = await api<ImportedTheme>(
+        "import",
+        { path: f },
+      );
       await reload();
-      toast(plus ? `已复制 ${id} 个主题` : "导入成功");
+      tick((v) => v + 1);
+      preview(undefined);
+      importNotice(imported);
     });
   }
   async function exportFile(id: string, full: boolean) {
@@ -1115,8 +1148,8 @@ function App() {
             : 0,
     );
   async function install(t: Dict) {
-    await task("下载并校验主题…", async () => {
-      await api("install", { source, id: t.id });
+    await task("正在下载并更新主题…", async () => {
+      const imported = await api<ImportedTheme>("install", { source, id: t.id });
       await reload();
       remote((c) => ({
         ...c,
@@ -1136,7 +1169,7 @@ function App() {
       }));
       preview(undefined);
       tick((v) => v + 1);
-      toast("已安装，请到「我的主题」中应用");
+      importNotice(imported, true);
     });
   }
   function remoteButton(t: Dict) {
