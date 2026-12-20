@@ -429,37 +429,80 @@ b {
 .tools select:first-child {
   flex: 1;
 }
-/* Keep the toolbar and preview outside the scrolling list, even when the toolbar wraps. */
 main.editor-page {
+  --editor-gap: clamp(12px, 1.25vw, 24px);
   height: 100vh;
-  padding-bottom: 22px;
+  max-width: none;
+  padding: clamp(16px, 1.5vw, 32px) clamp(16px, 2vw, 48px) 20px;
   display: flex;
   flex-direction: column;
+}
+.editor-page > * {
+  width: 100%;
+  max-width: 2120px;
+  margin-inline: auto;
 }
 .editor-page > header,
 .editor-page > .tools {
   flex: none;
 }
+.editor-page > header {
+  margin-bottom: 16px;
+}
+.editor-page > .tools {
+  padding: 10px 12px;
+  margin-bottom: var(--editor-gap);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.editor-page .editor-save {
+  margin-inline-start: auto;
+}
 .editor-page .editing {
   flex: 1;
   min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(295px, 35%, 580px);
   grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--editor-gap);
 }
-.editor-page .editing > div:first-child {
+.editor-page .editor-left {
   position: static;
-  max-height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.editor-left > .work-card {
+  flex: none;
 }
 .editor-page .form {
   min-width: 0;
-  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding-bottom: 0;
 }
+.editor-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 12px;
+  font-size: 14px;
+}
+.editor-settings-title svg,
+.compare-row strong svg {
+  color: var(--green);
+}
 .editor-page .tabs {
   flex: none;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .editor-fields {
   overflow-y: auto;
@@ -470,7 +513,7 @@ main.editor-page {
   scrollbar-color: var(--line) transparent;
 }
 .editor-zone + .editor-zone {
-  border-top: 2px solid color-mix(in srgb, var(--muted) 35%, var(--line));
+  border-top: 1px solid color-mix(in srgb, var(--muted) 24%, var(--line));
   margin-top: 18px;
   padding-top: 14px;
 }
@@ -537,7 +580,7 @@ main.editor-page {
   box-shadow: 0 6px 24px #0001;
   border: 1px solid var(--line);
 }
-.preview > img,
+.preview > .preview-wallpaper,
 .preview > video {
   position: absolute;
   inset: 0;
@@ -559,6 +602,11 @@ main.editor-page {
   width: 28%;
   padding: 18px 9px;
 }
+.preview .preview-summary {
+  flex: 0 0 clamp(57px, 21%, 120px);
+  border-inline-start: 1px solid;
+  overflow: hidden;
+}
 .preview aside div,
 .preview aside p {
   padding: 5px;
@@ -570,11 +618,15 @@ main.editor-page {
 }
 .preview article {
   min-width: 0;
+  position: relative;
   overflow-wrap: anywhere;
   padding: 24px 12px 10px;
   flex: 1;
   display: flex;
   flex-direction: column;
+}
+.preview-messages {
+  display: contents;
 }
 .preview article span,
 .preview article p,
@@ -584,6 +636,82 @@ main.editor-page {
 }
 .preview article span {
   align-self: end;
+}
+.preview-rail {
+  position: absolute;
+  z-index: 2;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  width: 14px;
+}
+.preview-rail button {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: flex-end;
+  width: 14px;
+  min-height: 9px;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--preview-rail-normal);
+}
+.preview-rail button i {
+  position: relative;
+  width: 6px;
+  height: 2px;
+  background: currentColor;
+  transition: width .08s ease-out, background-color .08s ease-out;
+}
+.preview-rail button[aria-current="true"] {
+  color: var(--preview-rail-active);
+}
+.preview-rail:hover button[aria-current="true"]:not(:hover):not(:focus-visible) {
+  color: var(--preview-rail-normal);
+}
+.preview-rail button[data-bookmarked] {
+  color: var(--preview-rail-bookmark);
+}
+.preview-rail button[data-bookmarked] i::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.preview-rail button:is(:hover, :focus-visible) {
+  color: var(--preview-rail-hover);
+  background: transparent;
+}
+.preview-rail button:is(:hover, :focus-visible) i {
+  width: 12px;
+}
+.preview article .preview-rail-tooltip {
+  display: none;
+  position: absolute;
+  right: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(100px, 34cqw, 180px);
+  padding: 7px 8px;
+  border: 1px solid var(--preview-rail-tooltip-border);
+  border-radius: 8px;
+  background: var(--preview-rail-tooltip-bg);
+  color: var(--preview-rail-tooltip-text);
+  line-height: 1.5;
+  text-align: left;
+  font-weight: 400;
+  white-space: normal;
+  pointer-events: none;
+  box-shadow: 0 5px 14px #0003;
+}
+.preview-rail button:is(:hover, :focus-visible) .preview-rail-tooltip {
+  display: block;
 }
 .preview footer {
   display: flex;
@@ -617,6 +745,9 @@ main.editor-page {
 .tabs button.selected {
   background: var(--card);
   box-shadow: 0 1px 4px #0001;
+}
+.editor-page .tabs button {
+  padding-inline: 6px;
 }
 h4 {
   margin: 20px 0 7px;
@@ -811,20 +942,33 @@ h4 {
   white-space: pre-wrap;
 }
 
-.editor-page .editing > div:first-child {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  container-type: inline-size;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
+.editor-stage {
+  flex: 1 0 314px;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.editor-preview-viewport {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  padding: clamp(8px, 1vw, 20px);
+  background: var(--nav);
 }
 .editor-page .preview {
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
-  min-height: 292px;
+  width: min(100%, 185cqh);
+  height: clamp(min(360px, 100%), 62.5cqw, 100%);
+  border-color: color-mix(in srgb, var(--line) 75%, var(--muted));
+  box-shadow: 0 6px 24px #0002;
   container-type: size;
 }
 .editor-page .preview section {
@@ -832,10 +976,31 @@ h4 {
   min-height: 0;
 }
 .editor-page .preview article {
+  padding: 14px 12px;
+  gap: 8px;
+}
+.editor-page .preview-messages {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
   overflow-y: auto;
-  padding-top: 14px;
+  scrollbar-width: thin;
+}
+.editor-page .preview-messages > * {
+  flex-shrink: 0;
+}
+.editor-page .preview-messages,
+.editor-page .preview footer {
+  width: min(100%, 720px);
+  align-self: center;
+}
+.editor-page .preview aside:not(.preview-summary) {
+  width: min(22%, 240px);
+  overflow: hidden;
 }
 .editor-page .preview footer {
+  flex-shrink: 0;
   padding: 11px 9px;
 }
 .editor-page .preview > div {
@@ -865,6 +1030,18 @@ h4 {
     padding: 14px;
   }
 }
+@container (min-width:800px) {
+  .editor-page .preview,
+  .editor-page .preview article p {
+    font-size: 14px;
+  }
+  .editor-page .preview aside {
+    padding: 22px 14px;
+  }
+  .editor-page .preview article {
+    padding: clamp(20px, 3cqw, 40px);
+  }
+}
 .compare-row,
 .work-title {
   display: flex;
@@ -874,6 +1051,16 @@ h4 {
 }
 .compare-row {
   justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.compare-row strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.editor-stage .reset-note {
+  margin: 10px 12px;
 }
 .compare-row > div {
   display: flex;
@@ -1015,6 +1202,43 @@ h4 {
   }
   .palette-grid {
     gap: 8px 3px;
+  }
+}
+
+@container (min-width: 700px) {
+  .zone-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 720px) {
+  main.editor-page {
+    padding-block: 12px 14px;
+  }
+  .editor-page > header {
+    margin-bottom: 10px;
+  }
+  .editor-page > .tools {
+    padding-block: 7px;
+  }
+}
+
+@media (max-width: 900px), (max-height: 560px) {
+  main.editor-page {
+    height: auto;
+  }
+  .editor-page .editing {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+  .editor-stage {
+    flex-basis: clamp(314px, 52vw, 610px);
+  }
+  .editor-page .editor-left {
+    overflow-y: visible;
+  }
+  .editor-fields {
+    overflow-y: visible;
   }
 }
 

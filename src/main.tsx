@@ -101,6 +101,8 @@ const names: Dict = {
 const zones: Dict = {
   nav: "顶部菜单",
   sidebar: "侧边栏",
+  summary: "摘要",
+  rail: "会话定位条",
   menu: "弹出菜单",
   prompt: "我的消息",
   reply: "助手回复",
@@ -164,6 +166,26 @@ function colorHex(c: string) {
       .join("")
   );
 }
+const railFields = {
+  Marker: "常态标记",
+  Hover: "悬停标记",
+  Active: "当前标记",
+  Bookmark: "书签标记",
+  PreviewBg: "悬停预览背景",
+  PreviewText: "悬停预览文字",
+  PreviewBorder: "悬停预览边框",
+};
+function railFallbacks(c: Dict): Dict {
+  return {
+    Marker: colorHex(`color-mix(in srgb,${c.text} 52%,${c.background})`),
+    Hover: c.text,
+    Active: colorHex(`color-mix(in srgb,${c.text} 76%,${c.background})`),
+    Bookmark: c.accent,
+    PreviewBg: c.panelAlt,
+    PreviewText: c.text,
+    PreviewBorder: c.line,
+  };
+}
 function Toggle({ on, set, label }: { on: boolean; set: (x: boolean) => void; label?: string }) {
   return (
     <button
@@ -197,6 +219,82 @@ function Row({
     </div>
   );
 }
+const wallpaperLayouts = {
+  cover: { label: "填充", size: "cover" },
+  contain: { label: "适应", size: "contain" },
+  center: { label: "居中（原始大小）", size: "auto" },
+  stretch: { label: "拉伸", size: "100% 100%" },
+  tile: { label: "平铺", size: "auto" },
+};
+type WallpaperLayout = keyof typeof wallpaperLayouts;
+function wallpaperLayout(value: unknown): WallpaperLayout {
+  return typeof value === "string" && Object.hasOwn(wallpaperLayouts, value)
+    ? (value as WallpaperLayout)
+    : "cover";
+}
+function WallpaperFields({ theme, src, edit }: { theme: Dict; src: string; edit: (theme: Dict) => void }) {
+  const w = theme.wall || {};
+  const video = src.startsWith("data:video");
+  const layout = wallpaperLayout(w.layout);
+  const origin = !video && layout === "tile" ? 0 : 50;
+  return (
+    <>
+      <Row title="背景图片布局" desc={video ? "仅适用于图片壁纸" : undefined}>
+        <select
+          aria-label="背景图片布局"
+          disabled={video}
+          value={layout}
+          onChange={(e) => edit({ ...theme, wall: { ...w, layout: e.target.value } })}
+        >
+          {Object.entries(wallpaperLayouts).map(([key, { label }]) => (
+            <option key={key} value={key}>{label}</option>
+          ))}
+        </select>
+      </Row>
+      {([
+        ["opacity", "壁纸透出", 0, 100, 30],
+        ["blur", "模糊", 0, 24, 0],
+        ["scale", "缩放", 100, 200, 100],
+        ["x", "水平位置", 0, 100, origin],
+        ["y", "垂直位置", 0, 100, origin],
+      ] as const).map(([key, label, min, max, fallback]) => {
+        const value = (key === "opacity" ? theme.userTransparency : w[key]) ?? fallback;
+        return (
+          <label className="slider" key={key}>
+            {label}
+            <b>{value}{key === "blur" ? " px" : "%"}</b>
+            <input
+              type="range"
+              min={min}
+              max={max}
+              value={value}
+              onChange={(e) => {
+                const value = e.currentTarget.valueAsNumber;
+                edit(key === "opacity"
+                  ? { ...theme, userTransparency: value }
+                  : { ...theme, wall: { ...w, [key]: value } });
+              }}
+            />
+          </label>
+        );
+      })}
+      <Row title="对话壁纸">
+        <select
+          aria-label="对话壁纸"
+          value={theme.art?.taskMode || "ambient"}
+          onChange={(e) => edit({ ...theme, art: { ...theme.art, taskMode: e.target.value } })}
+        >
+          <option value="ambient">柔和</option>
+          <option value="full">完整</option>
+          <option value="off">关闭</option>
+        </select>
+      </Row>
+      <button onClick={() => edit({ ...theme, userTransparency: undefined, wall: {} })}>
+        恢复默认参数
+      </button>
+    </>
+  );
+}
 function Art({ id, rev = 0 }: { id: string; rev?: number }) {
   const [src, set] = use("");
   useEffect(() => {
@@ -228,6 +326,7 @@ function transparency(theme: Dict, key: string): number {
   )
     return transparency(theme, "replyBg");
   if (key.endsWith("Border") && !theme.areas?.[key]) {
+    if (key === "railPreviewBorder") return 0;
     if (key === "progressBorder" && theme.areas?.replyBorder)
       return transparency(theme, "replyBorder");
     return key === "commandBorder" ? 84 : 82;
@@ -244,8 +343,9 @@ function transparency(theme: Dict, key: string): number {
     return Math.round(100 * (1 - parseInt(a, 16) / 255));
   }
   if (area) {
-    if (color || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
+    if (color || key === "railPreviewBg" || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
       return 0;
+    if (key === "summaryBg") return 100;
     return transparency(
       theme,
       key === "replyBg"
@@ -346,6 +446,17 @@ function Preview({
   const [focused, setFocused] = use(false);
   const w = t.wall || {},
     area = t.areas || {};
+  const railDefaults = railFallbacks(c);
+  const railColor = (key: keyof typeof railFields) => area["rail" + key] || railDefaults[key];
+  const railStyle = {
+    "--preview-rail-normal": railColor("Marker"),
+    "--preview-rail-active": railColor("Active"),
+    "--preview-rail-hover": railColor("Hover"),
+    "--preview-rail-bookmark": railColor("Bookmark"),
+    "--preview-rail-tooltip-bg": paint(t, "railPreviewBg", railColor("PreviewBg")),
+    "--preview-rail-tooltip-text": railColor("PreviewText"),
+    "--preview-rail-tooltip-border": paint(t, "railPreviewBorder", railColor("PreviewBorder")),
+  } as React.CSSProperties;
   const surface = (zone: string) => ({
     color: area[zone + "Text"] || c.text,
     background: paint(
@@ -393,21 +504,36 @@ function Preview({
     ),
     borderColor: area[state + "Border"] || area.composerBorder || c.line,
   };
+  const video = src.startsWith("data:video");
+  const layout = wallpaperLayout(w.layout);
+  const origin = !video && layout === "tile" ? 0 : 50;
+  const position = `${w.x ?? origin}% ${w.y ?? origin}%`;
   const style = {
     filter: `blur(${(w.blur || 0) / 3}px)`,
     transform: `scale(${(w.scale || 100) / 100})`,
-    objectPosition: `${w.x ?? 50}% ${w.y ?? 50}%`,
-    transformOrigin: `${w.x ?? 50}% ${w.y ?? 50}%`,
+    transformOrigin: position,
   };
   return (
     <div
       className="preview"
       style={{ color: c.text, background: c.background }}
     >
-      {src.startsWith("data:video") ? (
-        <video src={src} muted autoPlay loop style={style} />
+      {video ? (
+        <video src={src} muted autoPlay loop style={{ ...style, objectPosition: position }} />
       ) : (
-        src && <img src={src} style={style} />
+        src && (
+          <span
+            className="preview-wallpaper"
+            aria-hidden="true"
+            style={{
+              ...style,
+              backgroundImage: `url(${JSON.stringify(src)})`,
+              backgroundSize: wallpaperLayouts[layout].size,
+              backgroundPosition: position,
+              backgroundRepeat: layout === "tile" ? "repeat" : "no-repeat",
+            }}
+          />
+        )
       )}
       <div style={surface("nav")}>
         <PanelLeft size={14} /> Codex　 {t.name}
@@ -431,33 +557,51 @@ function Preview({
           <p>探索灵感</p>
         </aside>
         <article style={{ background: paint(t, "background", c.background) }}>
-          <span style={surface("prompt")}>为我整理今天的任务</span>
-          <div className="demo-step" style={cardStyle("progress")}>
-            正在整理任务清单…
-          </div>
-          <div className="demo-step" style={cardStyle("command")}>
-            <SquareTerminal size={13} />
-            <div style={{ color: area.commandSuccessText || "inherit" }}>
-              命令执行成功
+          <div className="preview-messages">
+            <span style={surface("prompt")}>为我整理今天的任务</span>
+            <div className="demo-step" style={cardStyle("progress")}>
+              正在整理任务清单…
             </div>
-            <div style={{ color: area.commandFailureText || "inherit" }}>
-              命令执行失败
+            <div className="demo-step" style={cardStyle("command")}>
+              <SquareTerminal size={13} />
+              <div style={{ color: area.commandSuccessText || "inherit" }}>
+                命令执行成功
+              </div>
+              <div style={{ color: area.commandFailureText || "inherit" }}>
+                命令执行失败
+              </div>
             </div>
-          </div>
-          <div className="demo-reply" style={surface("reply")}>
-            <p>好的，从最重要的一件事开始。</p>
-            <pre className="demo-code" style={surface("code")}>
-              npm run build
-            </pre>
-            <p className="demo-extra">构建完成后，检查预览并保存主题。</p>
-            <div className="demo-tools">
-              <Copy />
-              <RefreshCw />
+            <div className="demo-reply" style={surface("reply")}>
+              <p>好的，从最重要的一件事开始。</p>
+              <pre className="demo-code" style={surface("code")}>
+                npm run build
+              </pre>
+              <p className="demo-extra">构建完成后，检查预览并保存主题。</p>
+              <div className="demo-tools">
+                <Copy />
+                <RefreshCw />
+              </div>
             </div>
+            <span className="demo-extra" style={surface("prompt")}>
+              再检查一下输入框的颜色。
+            </span>
           </div>
-          <span className="demo-extra" style={surface("prompt")}>
-            再检查一下输入框的颜色。
-          </span>
+          <div className="preview-rail" role="group" aria-label="会话定位条预览" style={railStyle}>
+            {["常态", "常态", "书签", "当前", "常态"].map((label, i) => (
+              <button
+                type="button"
+                key={i}
+                aria-label={`${label}标记预览`}
+                aria-current={label === "当前" ? "true" : undefined}
+                data-bookmarked={label === "书签" ? "true" : undefined}
+              >
+                <i aria-hidden="true" />
+                <span className="preview-rail-tooltip" aria-hidden="true">
+                  <b>会话定位</b><br />为我整理今天的任务
+                </span>
+              </button>
+            ))}
+          </div>
           <footer style={composerStyle}>
             <button
               type="button"
@@ -473,6 +617,11 @@ function Preview({
             <ArrowUp size={19} style={{ background: c.accent }} />
           </footer>
         </article>
+        <aside className="preview-summary" style={surface("summary")}>
+          <b>摘要</b>
+          <p>更改</p>
+          <p>来源</p>
+        </aside>
       </section>
     </div>
   );
@@ -480,6 +629,8 @@ function Preview({
 const zoneIcons: Record<string, typeof PanelLeft> = {
   nav: PanelTop,
   sidebar: PanelLeft,
+  summary: PanelTop,
+  rail: Menu,
   menu: Menu,
   prompt: MessageSquare,
   reply: MessagesSquare,
@@ -679,8 +830,12 @@ function App() {
       '[data-zone="' + destination + '"]',
     );
     if (fields && target) {
-      fields.scrollTop +=
-        target.getBoundingClientRect().top - fields.getBoundingClientRect().top;
+      if (fields.scrollHeight > fields.clientHeight) {
+        fields.scrollTop +=
+          target.getBoundingClientRect().top - fields.getBoundingClientRect().top;
+      } else {
+        target.scrollIntoView({ block: "start" });
+      }
       target.animate(
         [
           { backgroundColor: "var(--tint)" },
@@ -753,7 +908,18 @@ function App() {
             commandBlur: 4,
             commandSuccessText: "#18a456",
             commandFailureText: "#cc4433",
+            summaryBg: "#224466",
+            summaryText: "#eeccaa",
+            summaryBorder: "#887766",
+            railMarker: "#456789",
+            railHover: "#eeddcc",
+            railActive: "#89abcd",
+            railBookmark: "#18a456",
+            railPreviewBg: "#224466",
+            railPreviewText: "#ffeecc",
+            railPreviewBorder: "#887766",
           };
+          config.wall = { ...config.wall, layout: "tile" };
           config.transparency = {
             background: 12,
             panel: 0,
@@ -765,11 +931,16 @@ function App() {
             menuSelectedBg: 100,
             composerFocusBg: 21,
             composerBlurBg: 68,
+            summaryBg: 35,
+            railPreviewBg: 25,
+            railPreviewBorder: 50,
           };
           await api("save", { id, config });
         }
         let resetCheck;
         let editorCheck: Dict[] | undefined;
+        let wallpaperCheck;
+        let railCheck;
         if (previous) {
           const findButton = (text: string) =>
             Array.from(document.querySelectorAll("button")).find(
@@ -805,24 +976,61 @@ function App() {
           editorCheck = [measure()];
           fields.scrollTop = fields.scrollHeight;
           editorCheck.push(measure());
-          for (const label of ["保存", "保存并应用"]) {
+          const clickSave = async (label: string) => {
             const button = findButton(label);
             button.click();
             await new Promise((r) => setTimeout(r, 100));
             for (let n = 0; n < 100 && button.disabled; n++)
               await new Promise((r) => setTimeout(r, 50));
+            return button;
+          };
+          for (const label of ["保存", "保存并应用"]) {
+            const button = await clickSave(label);
             editorCheck.push({
               ...measure(),
               done: !button.disabled && button.isConnected,
               notice: document.querySelector(".toast")?.textContent,
             });
           }
+          findButton("壁纸").click();
+          await new Promise((r) => setTimeout(r, 140));
+          const layout = document.querySelector<HTMLSelectElement>('select[aria-label="背景图片布局"]')!;
+          const previewWallpaper = () => getComputedStyle(document.querySelector(".preview-wallpaper")!);
+          const summary = getComputedStyle(document.querySelector(".preview-summary")!);
+          wallpaperCheck = {
+            layout: layout.value,
+            repeat: previewWallpaper().backgroundRepeat,
+            summaryText: summary.color,
+            summaryBorder: summary.borderInlineStartColor,
+          };
+          layout.value = "stretch";
+          layout.dispatchEvent(new Event("change", { bubbles: true }));
+          await clickSave("保存");
+          const after = await api("load", { id: saved.prefs.selected });
+          const rail = document.querySelector(".preview-rail")!;
+          const tooltip = getComputedStyle(rail.querySelector(".preview-rail-tooltip")!);
+          railCheck = {
+            marker: getComputedStyle(rail.querySelector("button")!).color,
+            active: getComputedStyle(rail.querySelector('[aria-current="true"]')!).color,
+            bookmark: getComputedStyle(rail.querySelector("[data-bookmarked]")!).color,
+            tooltipBackground: tooltip.backgroundColor,
+            tooltipText: tooltip.color,
+            tooltipBorder: tooltip.borderTopColor,
+            saved: after.areas.railHover,
+          };
+          wallpaperCheck = {
+            ...wallpaperCheck,
+            size: previewWallpaper().backgroundSize,
+            saved: after.wall?.layout,
+          };
           await api("prefs", { enabled: false });
         }
         const original = await api("load", { id: "mist-day" });
         await api("ready", {
           resetCheck,
           editorCheck,
+          wallpaperCheck,
+          railCheck,
           baseAlpha,
           areaAlpha,
           originalAlpha: original.transparency ?? {},
@@ -862,8 +1070,8 @@ function App() {
       ...draft.colors,
     };
   const area = draft.areas || {},
-    w = draft.wall || {},
     photo = draft.companion || {};
+  const railPalette = railFallbacks(colors);
   useEffect(() => {
     document.documentElement.dataset.mode =
       p.appearance === "auto" ? (dark ? "dark" : "light") : p.appearance;
@@ -1486,7 +1694,11 @@ function App() {
                   恢复默认
                 </button>
               )}
-              <button disabled={saving} onClick={() => persist()}>
+              <button
+                className={page === 2 ? "editor-save" : undefined}
+                disabled={saving}
+                onClick={() => persist()}
+              >
                 {themes.find((t) => t.id === draft.id)?.builtin
                   ? "另存副本"
                   : "保存"}
@@ -1500,46 +1712,55 @@ function App() {
               </button>
             </div>
             <div className="editing">
-              <div>
-                {page === 2 && (
-                  <div className="compare-row">
-                    <strong>实时预览</strong>
-                    <div>
-                      {["修改前", "修改后"].map((label, i) => (
-                        <button
-                          key={label}
-                          aria-pressed={comparing === (i === 0)}
-                          onClick={() => compare(i === 0)}
-                        >
-                          {label}
-                        </button>
-                      ))}
+              <div className={page === 2 ? "editor-left" : undefined}>
+                <div className={page === 2 ? "editor-stage" : undefined}>
+                  {page === 2 && (
+                    <div className="compare-row">
+                      <strong>
+                        <PanelTop /> 实时预览
+                      </strong>
+                      <div>
+                        {["修改前", "修改后"].map((label, i) => (
+                          <button
+                            key={label}
+                            aria-pressed={comparing === (i === 0)}
+                            onClick={() => compare(i === 0)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                  )}
+                  <div
+                    className={page === 2 ? "editor-preview-viewport" : undefined}
+                  >
+                    <Preview
+                      theme={comparing ? originalView.theme : draft}
+                      colors={comparing ? originalColors : colors}
+                      src={comparing ? originalView.src : src}
+                    />
                   </div>
-                )}
-                <Preview
-                  theme={comparing ? originalView.theme : draft}
-                  colors={comparing ? originalColors : colors}
-                  src={comparing ? originalView.src : src}
-                />
-                {page === 5 && (
-                  <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
-                )}
-                {page === 2 && beforeReset && (
-                  <div className="reset-note" role="status">
-                    已恢复默认，保存后生效。
-                    <button
-                      className="link"
-                      onClick={() => {
-                        compare(false);
-                        edit(beforeReset);
-                        setBeforeReset(undefined);
-                      }}
-                    >
-                      撤销恢复
-                    </button>
-                  </div>
-                )}
+                  {page === 5 && (
+                    <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
+                  )}
+                  {page === 2 && beforeReset && (
+                    <div className="reset-note" role="status">
+                      已恢复默认，保存后生效。
+                      <button
+                        className="link"
+                        onClick={() => {
+                          compare(false);
+                          edit(beforeReset);
+                          setBeforeReset(undefined);
+                        }}
+                      >
+                        撤销恢复
+                      </button>
+                    </div>
+                  )}
+                  {page === 5 && follow}
+                </div>
                 {page === 2 && (
                   <EditorTools
                     colors={colors}
@@ -1551,16 +1772,19 @@ function App() {
                     }}
                   />
                 )}
-                {page === 5 && follow}
               </div>
               <div className="box form">
                 {page === 2 ? (
                   <>
-                    <div className="tabs">
-                      {["配色", "分区", "文案", "照片"].map((v, i) => (
+                    <h3 className="editor-settings-title">
+                      <SlidersHorizontal /> 主题设置
+                    </h3>
+                    <div className="tabs" role="group" aria-label="主题设置分类">
+                      {["配色", "分区", "文案", "照片", "壁纸"].map((v, i) => (
                         <button
                           key={v}
                           className={tab === i ? "selected" : ""}
+                          aria-pressed={tab === i}
                           onClick={() => section(i)}
                         >
                           {v}
@@ -1612,7 +1836,7 @@ function App() {
                             tabIndex={-1}
                           >
                             <h4>{zones[k]}</h4>
-                            {Object.entries({
+                            {Object.entries(k === "rail" ? railFields : {
                               Bg: k === "composer" ? "通用背景" : "背景",
                               Text: "文字",
                               Border: k === "composer" ? "通用边框" : "边框",
@@ -1632,13 +1856,16 @@ function App() {
                                 value={area[k + key]}
                                 alpha={
                                   key.endsWith("Bg") ||
+                                  (k === "rail" && key === "PreviewBorder") ||
                                   (key === "Border" &&
                                     ["progress", "command"].includes(k))
                                     ? alphaControl(k + key, zones[k] + label)
                                     : undefined
                                 }
                                 fallback={
-                                  k === "progress" && area["reply" + key]
+                                  k === "rail"
+                                    ? railPalette[key]
+                                    : k === "progress" && area["reply" + key]
                                     ? area["reply" + key]
                                     : key.endsWith("Text") && key !== "Text"
                                       ? area.commandText || colors.text
@@ -1866,74 +2093,18 @@ function App() {
                           )}
                         </>
                       )}
+                      {tab === 4 && (
+                        <WallpaperFields theme={draft} src={src} edit={(theme) => {
+                          compare(false);
+                          edit(theme);
+                        }} />
+                      )}
                     </div>
                   </>
                 ) : (
                   <>
                     <h3>壁纸调整</h3>
-                    {["opacity", "blur", "scale", "x", "y"].map((k, i) => {
-                      const v =
-                        i === 0
-                          ? (draft.userTransparency ?? 30)
-                          : (w[k] ?? [30, 0, 100, 50, 50][i]);
-                      return (
-                        <label className="slider" key={k}>
-                          {
-                            [
-                              "壁纸透出",
-                              "模糊",
-                              "缩放",
-                              "水平位置",
-                              "垂直位置",
-                            ][i]
-                          }
-                          <b>
-                            {v}
-                            {i === 1 ? " px" : "%"}
-                          </b>
-                          <input
-                            type="range"
-                            min={i === 2 ? 100 : 0}
-                            max={[100, 24, 200, 100, 100][i]}
-                            value={v}
-                            onChange={(e) =>
-                              edit({
-                                ...draft,
-                                ...(i === 0
-                                  ? { userTransparency: +e.target.value }
-                                  : { wall: { ...w, [k]: +e.target.value } }),
-                              })
-                            }
-                          />
-                        </label>
-                      );
-                    })}
-                    <Row title="对话壁纸">
-                      <select
-                        value={draft.art?.taskMode || "ambient"}
-                        onChange={(e) =>
-                          edit({
-                            ...draft,
-                            art: { ...draft.art, taskMode: e.target.value },
-                          })
-                        }
-                      >
-                        <option value="ambient">柔和</option>
-                        <option value="full">完整</option>
-                        <option value="off">关闭</option>
-                      </select>
-                    </Row>
-                    <button
-                      onClick={() =>
-                        edit({
-                          ...draft,
-                          userTransparency: undefined,
-                          wall: {},
-                        })
-                      }
-                    >
-                      恢复默认参数
-                    </button>
+                    <WallpaperFields theme={draft} src={src} edit={edit} />
                   </>
                 )}
               </div>
