@@ -1,0 +1,36 @@
+[package]
+name="codex-skin"
+version="1.2.0"
+edition="2024"
+license="AGPL-3.0-only"
+[build-dependencies]
+tauri-build= { version = "2", features = [] }
+[dependencies]
+tauri-plugin-updater="2.14"
+tauri= {version="2",features= ["tray-icon", "image-png"] }
+tauri-plugin-dialog="2"
+tauri-plugin-single-instance="2"
+tauri-plugin-autostart="2"
+semver="1"
+time= {version="0.3",features= ["formatting"] }
+image= {version="0.25",default-features=false,features= ["jpeg", "png", "webp", "gif", "bmp"] }
+anyhow = "1"
+base64 = "0.22"
+futures-util = "0.3"
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots", "system-proxy"], default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "time"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+[target.'cfg(windows)'.dependencies]
+windows = { version="0.58", features= ["Win32_Foundation", "Win32_System_Registry"] }
+[profile.release]
+opt-level=2
+strip=true
+[profile.dev]
+debug=0

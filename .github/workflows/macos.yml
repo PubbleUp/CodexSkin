@@ -1,0 +1,65 @@
+name: Codex Skin DMG
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  dmg:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            cpu: arm64
+            label: arm64
+          - target: x86_64-apple-darwin
+            cpu: x86_64
+            label: x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: bash scripts/build-macos.sh "${{ matrix.target }}"
+        env:
+          CI: 'true'
+      - name: Verify disk image and application architecture
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CPU: ${{ matrix.cpu }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/$TARGET/release/bundle"
+          image=("$bundle"/dmg/*.dmg)
+          test "${#image[@]}" -eq 1
+          hdiutil verify "${image[0]}"
+          bin="src-tauri/target/$TARGET/release/codex-skin"
+          test -x "$bin"
+          test "$(lipo -archs "$bin")" = "$CPU"
+          version=$(node -p "require('./package.json').version")
+          mkdir -p dist-release
+          cp "${image[0]}" "dist-release/CodexSkin-$version-macos-$LABEL.dmg"
+          app=("$bundle"/macos/*.app)
+          test "${#app[@]}" -eq 1
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app[0]}/Contents/Info.plist")
+          test "$(lipo -archs "${app[0]}/Contents/MacOS/$executable")" = "$CPU"
+          COPYFILE_DISABLE=1 tar -czf "dist-release/CodexSkin-$version-macos-$LABEL.app.tar.gz" -C "$bundle/macos" "$(basename "${app[0]}")"
+          shasum -a 256 dist-release/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodexSkin-${{ matrix.target }}
+          path: dist-release/*
+          if-no-files-found: error
+      - name: Keep DMG for diagnostics
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          retention-days: 1
