@@ -20,7 +20,7 @@ Rust 每 5 秒查询一次指定回环端口的 /json/list，不扫描端口。�
 
 ## 版本维护
 
-同步 package.json、npm 锁文件、Rust 清单及锁文件、Tauri 配置、前端展示版本和运行时版本。依赖使用锁文件。升级参考代码时逐项对照迁移表，保留 upstream 授权。重新运行下列验收，确认 ZIP 兼容性和实际 Windows 构建后再分发。
+同步 package.json、npm 锁文件、Rust 清单及锁文件、Tauri 配置和前端展示版本；运行时内部版本按实际改动维护。依赖使用锁文件。升级参考代码时逐项对照迁移表，保留 upstream 授权。正式发布按 [Codex Skin 发布指南](https://github.com/PubbleUp/CodexSkin/blob/main/docs/RELEASE.md) 更新版本、提交和推送标签、打包验收，并通过 ego-browser 在 GitHub 网页发布。
 
 ---
 
