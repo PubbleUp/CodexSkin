@@ -116,8 +116,9 @@ impl Monitor {
             .any(|v| !v.is_empty());
         let enabled = (pref.enabled || pref.chat_center || show_profile || pref.session_delete) && !quit;
         let session_delete = pref.session_delete.then(|| format!(
-            "window.__cskinSessionDelete?.beat() ?? ({})()",
-            include_str!("../../runtime/session-delete.js")
+            "({})(undefined,{})",
+            include_str!("../../runtime/session-delete.js"),
+            json!(&state.instance)
         ));
         let chat = if pref.chat_center {
             format!(
