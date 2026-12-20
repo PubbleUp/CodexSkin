@@ -10,6 +10,11 @@
   // The annotation owns the padding and rounded border while streaming or expanding a step.
   // On finalization it moves inside the final card, which then owns the only painted layer.
   const stepBubble='[data-response-annotation-conversation][data-response-annotation-target]';
+  const summaryPanel = '[data-summary-panel-variant="summary"]';
+  const summaryDock = `aside[data-app-shell-focus-area="right-panel"]:is([data-pip-obstacle="thread-summary-panel"], :has(${summaryPanel}))`;
+  // The dock title is rendered in a separate slot in the app title bar.
+  const summaryTitle = 'header[data-app-shell-titlebar] > [class~="end-0"][class~="border-s"]:has(> div > h2[class~="pe-24"])';
+  const summarySurface = `${summaryDock}, ${summaryPanel}:not(${summaryDock} *)`;
   const replySurface = [assistantBubble, stepBubble, assistantRole, agentMessage, replyBody]
     .map((selector, index, selectors) => {
       if (!index) return selector;
@@ -19,6 +24,7 @@
   const codexPlusSkinAreas = [
     ["nav", "顶部导航栏", '[class~="group/application-menu-top-bar"], [class*="ApplicationMenuTopBar"], [data-app-shell-titlebar], .app-header-tint'],
     ["sidebar", "左侧菜单栏", 'aside.app-shell-left-panel, [data-app-shell-left-panel], nav[data-app-navigation-rail]'],
+    ["summary", "摘要", summarySurface],
     ["prompt", "我的消息", promptSurface],
     ["reply", "助手回复", replySurface],
     ["progress", "过程回复", `${stepBubble}:not(${assistantBubble},${assistantBubble} *)`],
@@ -34,12 +40,50 @@
     const base=color||defaultColor||(key==='replyBg'?'var(--cskin-ds-bg)':key==='codeBg'?'var(--cskin-ds-panel-2)':'var(--cskin-ds-panel)');
     return `rgb(from ${base} r g b / ${alpha})`;
   }
+  function navigationRailCss(colors, transparency) {
+    const rail = 'html[data-cskin-skin="active"] [data-thread-user-message-navigation-rail-list]';
+    const item = '[data-thread-user-message-navigation-item-id]';
+    const marker = `${rail} ${item} > span`;
+    const normal = codexPlusSkinAreaColor(colors.railMarker) || 'color-mix(in srgb,var(--cskin-ds-text) 52%,var(--cskin-ds-bg))';
+    const active = codexPlusSkinAreaColor(colors.railActive) || 'color-mix(in srgb,var(--cskin-ds-text) 76%,var(--cskin-ds-bg))';
+    const hover = codexPlusSkinAreaColor(colors.railHover) || 'var(--cskin-ds-text)';
+    const bookmark = codexPlusSkinAreaColor(colors.railBookmark) || 'var(--cskin-ds-accent)';
+    const preview = 'html[data-cskin-skin="active"] [data-thread-user-message-navigation-tooltip-preview]';
+    const fill = areaBackground(colors,transparency,'railPreviewBg','var(--cskin-ds-panel-2)') || 'var(--cskin-ds-panel-2)';
+    const text = codexPlusSkinAreaColor(colors.railPreviewText) || 'var(--cskin-ds-text)';
+    const border = areaBackground(colors,transparency,'railPreviewBorder','var(--cskin-ds-line)') || 'var(--cskin-ds-line)';
+    // Native markers paint their pseudo-elements using currentColor. Their
+    // length, scrub animation and bookmark dot stay owned by Codex.
+    return `
+${marker}{color:${normal}!important;opacity:1!important}
+${rail}:where(:not(:hover):not(:has([data-scrub-target]))) ${item}[aria-current="true"] > span{color:${active}!important}
+${marker}[data-bookmarked]{color:${bookmark}!important}
+${rail} ${item}:is(:focus-visible,[data-scrub-target]) > span,
+${rail}:where(:not([data-scrubbing]):not(:has([data-scrub-target]))) ${item}:hover > span{color:${hover}!important}
+html[data-cskin-skin="active"] [role="dialog"]:has(> [data-thread-user-message-navigation-tooltip-preview]){background:transparent!important;border-color:transparent!important;box-shadow:none!important;backdrop-filter:none!important}
+${preview}{background:${fill}!important;color:${text}!important;--color-text:${text}!important;--color-text-primary:${text}!important;--color-text-secondary:${text}!important;--color-text-tertiary:${text}!important;--color-codex-description:${text}!important;--color-border:${border}!important;--tw-ring-color:${border}!important;outline:1px solid ${border}!important;outline-offset:-1px!important}
+${preview} :is(p,span,div,li,button,strong,em):not(pre *,code *){color:${text}!important}
+${preview} button[aria-pressed="true"]{color:${bookmark}!important}
+`;
+  }
   function codexPlusSkinAreaCss(colors,transparency={},inheritReplyBackground=false) {
     const rules = [];
     for (const [area, , selector] of codexPlusSkinAreas) {
       const inheritReply = area === "progress" && inheritReplyBackground;
       const bg = areaBackground(colors,transparency,area+"Bg",inheritReply ? 'var(--cskin-ds-bg)' : undefined);
       const text = codexPlusSkinAreaColor(colors[area + "Text"]);
+      if (area === "summary") {
+        const panel = `html[data-cskin-skin="active"] :is(${selector}, ${summaryTitle})`;
+        const border = codexPlusSkinAreaColor(colors.summaryBorder);
+        if (bg) {
+          rules.push(`${panel}{background:${bg}!important}`);
+          // The dock and its sticky section headings otherwise paint over the panel's wallpaper blend.
+          rules.push(`html[data-cskin-skin="active"] ${summaryDock} ${summaryPanel},${panel} section > header,${panel} section > header::before{background:transparent!important}`);
+        }
+        if (text) rules.push(`${panel},${panel} :is(h2,header,button,a,span):not([role="menu"] *,[role="dialog"] *){color:${text}!important;--color-text-primary:${text};--color-text-secondary:${text};--color-text-tertiary:${text}}`);
+        if (border) rules.push(`${panel}{--color-border:${border}!important;border-color:${border}!important}`);
+        continue;
+      }
       if (area === "progress" || area === "command") {
         const card = `html[data-cskin-skin="active"] :is(${selector})`;
         const radius = colors[area + "Radius"];
@@ -118,6 +162,7 @@
         if (area === "composer") rules.push(base + ' p.placeholder::after,' + base + ' textarea::placeholder' + color);
       }
     }
+    rules.push(navigationRailCss(colors, transparency));
     return rules.join("\n");
   }
   function watchCommandResults(colors) {

@@ -5,8 +5,12 @@ if (location.protocol==='app:' && (location.host!=='-' || location.pathname!=='/
 window.__skinLease?.stop();
 /*AREAS*/
 const n=(v,def,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(v,max)):def;
-const w=theme.wall||{}, blur=n(w.blur,0,0,24), x=n(w.x,50,0,100),y=n(w.y,50,0,100), scale=Math.max(n(w.scale,100,100,200)/100,1+blur*.004);
+ const w=theme.wall||{}, blur=n(w.blur,0,0,24), scale=Math.max(n(w.scale,100,100,200)/100,1+blur*.004);
 const video=source.startsWith('data:video/');
+ const sizes={contain:'contain',center:'auto',stretch:'100% 100%',tile:'auto'};
+ const layout=!video&&typeof w.layout==='string'&&Object.hasOwn(sizes,w.layout)?w.layout:'cover';
+ const origin=layout==='tile'?0:50, x=n(w.x,origin,0,100), y=n(w.y,origin,0,100);
+ const position=layout==='cover'&&w.x==null&&w.y==null?'':`${x}% ${y}%`;
 const area={...theme.areas};
 const alpha={...theme.transparency};
 // Old themes painted streaming messages with the assistant palette.
@@ -21,12 +25,12 @@ for(const suffix of ['Bg','Text','Border']){
 }
 const panel='var(--cskin-ds-panel)',accent='var(--cskin-ds-green)';
 let css=`@layer codexSkinControls,codexSkinTheme;@layer codexSkinControls{
-html[data-cskin-skin]{--cskin-proof:ready!important;${w.x!=null||w.y!=null?`--cskin-ds-art-position:${x}% ${y}%!important;`:''}}
+ html[data-cskin-skin]{--cskin-proof:ready!important;${position?`--cskin-ds-art-position:${position}!important;`:''}${layout==='cover'?'':`--cskin-ds-art-size:${sizes[layout]};--cskin-ds-art-repeat:${layout==='tile'?'repeat':'no-repeat'};`}}
 html[data-cskin-skin] :is([data-markdown-table][data-wide-block]){--markdown-table-gutter:0px!important;--markdown-table-panel-gutter:0px!important;max-width:100%!important;min-width:0!important}
 html[data-cskin-skin] [data-markdown-table] :is([class*="overflow-x"],[data-scroll-container]){overflow-x:auto!important;max-width:100%!important}
 html[data-cskin-skin] main:is(.main-surface,[data-app-shell-main-surface],[class*="_MainContentSurface_"])::before,main>video[data-cskin-media],html[data-cskin-art-wide=true] body::before{filter:blur(${blur}px)!important;transform:scale(${scale})!important;transform-origin:${x}% ${y}%!important}
 html[data-cskin-art-wide=true] body{isolation:isolate!important;background-image:none!important}
-html[data-cskin-art-wide=true] body::before{pointer-events:none!important;content:""!important;position:fixed!important;inset:0!important;z-index:-1!important;background:var(--cskin-skin-art) var(--cskin-ds-art-position) / cover no-repeat!important}
+ html[data-cskin-art-wide=true] body::before{pointer-events:none!important;content:""!important;position:fixed!important;inset:0!important;z-index:-1!important;background:var(--cskin-skin-art) var(--cskin-ds-art-position) / var(--cskin-ds-art-size,cover) var(--cskin-ds-art-repeat,no-repeat)!important}
 html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
 main[data-cskin-video-host]::before{background-image:none!important}
 main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
@@ -46,7 +50,7 @@ html[data-cskin-skin="active"] :is(.composer-surface-chrome,[class*="_ComposerLa
 
 `;
 for(const [name,selector] of [...codexPlusSkinAreas.map(([name,,sel])=>[name,sel]),['code','pre:not([data-code-block] *), [data-code-block]'],['menu','[role=menu], [role=listbox]']]){
- if(name==="command"||name==="progress") continue;
+  if(name==="command"||name==="progress"||name==="summary") continue;
  const base=`html[data-cskin-skin] :is(${selector})`;
  for(const [key,prop] of [['Border','border-color'],['Bg','background-color'],['Text','color']]){
  const c=key==="Bg"?areaBackground(area,theme.transparency,name+key):codexPlusSkinAreaColor(area[name+key]);if(c&&(key==='Border'||['code','menu'].includes(name))) css+=`${base}{${prop}:${c}!important}`;
