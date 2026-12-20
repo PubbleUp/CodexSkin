@@ -314,3 +314,31 @@ test("composer focus and blur use separate fills, borders and fallback settings"
   );
   await page.evaluate(() => window.__skinLease.stop());
 });
+
+
+test("progress and command colors follow card lifecycle independently", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<main class="main-surface"><section class="thread-scroll-container">
+    <div id="step" data-response-annotation-conversation data-response-annotation-target>进行中</div>
+    <div id="tool" data-local-conversation-item-target-ids><button><span>命令已在 1s 内运行完成</span></button></div>
+    <div id="final" data-local-conversation-final-assistant="true">结果</div>
+  </section></main>`);
+  const theme = {
+    areas: {
+      replyBg: "#112233", progressBg: "#445566", progressRadius: 7,
+      commandSuccessText: "#00ff00", commandFailureText: "#ff0000", commandText: "#0000ff",
+    },
+  };
+  await page.evaluate(script + "(..." + JSON.stringify([theme, img, read("base.css"), "", "cards"]) + ")");
+  const style = (selector, prop) => page.locator(selector).evaluate((el, key) => getComputedStyle(el)[key], prop);
+  assert.equal(await style("#step", "backgroundColor"), "rgb(68, 85, 102)");
+  assert.equal(await style("#step", "borderRadius"), "7px");
+  assert.equal(await style("#tool span", "color"), "rgb(0, 255, 0)");
+  await page.locator("#tool span").evaluate(el => el.textContent = "命令执行未成功");
+  assert.equal(await style("#tool span", "color"), "rgb(255, 0, 0)");
+  await page.evaluate(() => document.querySelector("#final").append(document.querySelector("#step")));
+  assert.equal(await style("#step", "backgroundColor"), "rgba(0, 0, 0, 0)");
+  assert.equal(await style("#final", "backgroundColor"), "rgb(17, 34, 51)");
+});

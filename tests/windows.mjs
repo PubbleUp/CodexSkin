@@ -75,7 +75,7 @@ try {
     assert.equal(record.themes, 3);
     assert.equal(record.swatches.length, 10);
     assert.equal(Object.keys(record.baseAlpha).length, 3);
-    assert.equal(Object.keys(record.areaAlpha).length, 15);
+    assert.equal(Object.keys(record.areaAlpha).length, 23);
     assert.deepEqual(record.originalAlpha, {});
     if (i) {
       assert.deepEqual(record.baseAlpha, {
@@ -85,6 +85,10 @@ try {
       });
       assert.equal(record.areaAlpha.我的消息背景透明度, 27);
       assert.equal(record.areaAlpha.助手回复背景透明度, 63);
+      assert.equal(record.areaAlpha.过程回复背景透明度, 32);
+      assert.equal(record.areaAlpha.过程回复圆角, 9);
+      assert.equal(record.areaAlpha.命令执行边框透明度, 71);
+      assert.equal(record.areaAlpha.命令执行模糊, 4);
       assert.equal(record.areaAlpha.输入框聚焦背景透明度, 21);
       assert.equal(record.areaAlpha.输入框失焦背景透明度, 68);
       assert.equal(record.resetCheck.restored.助手回复背景透明度, 44);
@@ -97,7 +101,7 @@ try {
         assert.equal(state.tab, "分区");
         assert.equal(state.scroll, scrolled.scroll);
         assert(state.mounted);
-        assert.equal(state.dividers, 6);
+        assert.equal(state.dividers, 8);
         assert.equal(state.overflow, 0);
       }
       assert(saved.done && applied.done);

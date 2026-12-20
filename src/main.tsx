@@ -98,6 +98,8 @@ const zones: Dict = {
   menu: "弹出菜单",
   prompt: "我的消息",
   reply: "助手回复",
+  progress: "过程回复",
+  command: "命令执行",
   composer: "输入框",
   code: "代码块",
 };
@@ -212,7 +214,18 @@ function transparency(theme: Dict, key: string): number {
     !theme.areas?.[key]
   )
     return transparency(theme, "composerBg");
-  const area = key.endsWith("Bg");
+  if (
+    key === "progressBg" &&
+    !theme.areas?.progressBg &&
+    (theme.areas?.replyBg || Number.isFinite(theme.transparency?.replyBg))
+  )
+    return transparency(theme, "replyBg");
+  if (key.endsWith("Border") && !theme.areas?.[key]) {
+    if (key === "progressBorder" && theme.areas?.replyBorder)
+      return transparency(theme, "replyBorder");
+    return key === "commandBorder" ? 84 : 82;
+  }
+  const area = key.endsWith("Bg") || key.endsWith("Border");
   const color = area ? theme.areas?.[key] : theme.colors?.[key];
   if (!area && Number.isFinite(theme.userTransparency))
     return theme.userTransparency;
@@ -340,6 +353,29 @@ function Preview({
     ),
     borderColor: area[zone + "Border"] || c.line,
   });
+  const cardStyle = (zone: string) => {
+    const progress = zone === "progress";
+    const inherited =
+      progress &&
+      !area.progressBg &&
+      (area.replyBg || Number.isFinite(t.transparency?.replyBg));
+    return {
+      color: area[zone + "Text"] || (progress && area.replyText) || c.text,
+      background: paint(
+        t,
+        zone + "Bg",
+        area[zone + "Bg"] ||
+          (inherited ? area.replyBg || c.background : c.panel),
+      ),
+      borderColor: paint(
+        t,
+        zone + "Border",
+        area[zone + "Border"] || (progress && area.replyBorder) || c.muted,
+      ),
+      borderRadius: area[zone + "Radius"] ?? (progress ? 18 : 14),
+      backdropFilter: `blur(${area[zone + "Blur"] ?? (progress ? 20 : 18)}px)`,
+    };
+  };
   const state = focused ? "composerFocus" : "composerBlur";
   const composerStyle = {
     ...surface("composer"),
@@ -389,6 +425,18 @@ function Preview({
         </aside>
         <article style={{ background: paint(t, "background", c.background) }}>
           <span style={surface("prompt")}>为我整理今天的任务</span>
+          <div className="demo-step" style={cardStyle("progress")}>
+            正在整理任务清单…
+          </div>
+          <div className="demo-step" style={cardStyle("command")}>
+            <SquareTerminal size={13} />
+            <div style={{ color: area.commandSuccessText || "inherit" }}>
+              命令执行成功
+            </div>
+            <div style={{ color: area.commandFailureText || "inherit" }}>
+              命令执行失败
+            </div>
+          </div>
           <div className="demo-reply" style={surface("reply")}>
             <p>好的，从最重要的一件事开始。</p>
             <pre className="demo-code" style={surface("code")}>
@@ -428,6 +476,8 @@ const zoneIcons: Record<string, typeof PanelLeft> = {
   menu: Menu,
   prompt: MessageSquare,
   reply: MessagesSquare,
+  progress: MessageSquare,
+  command: SquareTerminal,
   composer: TextCursorInput,
   code: SquareTerminal,
 };
@@ -690,12 +740,21 @@ function App() {
         if (!previous) {
           const id = saved.prefs.selected;
           const config = await api("load", { id });
+          config.areas = {
+            ...config.areas,
+            progressRadius: 9,
+            commandBlur: 4,
+            commandSuccessText: "#18a456",
+            commandFailureText: "#cc4433",
+          };
           config.transparency = {
             background: 12,
             panel: 0,
             panelAlt: 94,
             promptBg: 27,
             replyBg: 63,
+            progressBg: 32,
+            commandBorder: 71,
             menuSelectedBg: 100,
             composerFocusBg: 21,
             composerBlurBg: 68,
@@ -1523,6 +1582,12 @@ function App() {
                               Bg: k === "composer" ? "通用背景" : "背景",
                               Text: "文字",
                               Border: k === "composer" ? "通用边框" : "边框",
+                              ...(k === "command"
+                                ? {
+                                    SuccessText: "成功文字",
+                                    FailureText: "失败文字",
+                                  }
+                                : {}),
                               ...(["sidebar", "nav", "menu"].includes(k)
                                 ? { HoverBg: "悬停", SelectedBg: "选中" }
                                 : {}),
@@ -1532,24 +1597,33 @@ function App() {
                                 label={label}
                                 value={area[k + key]}
                                 alpha={
-                                  key.endsWith("Bg")
+                                  key.endsWith("Bg") ||
+                                  (key === "Border" &&
+                                    ["progress", "command"].includes(k))
                                     ? alphaControl(k + key, zones[k] + label)
                                     : undefined
                                 }
                                 fallback={
-                                  key === "Text"
-                                    ? colors.text
-                                    : key === "Border"
-                                      ? colors.line
-                                      : key === "Bg"
-                                        ? k === "reply"
-                                          ? colors.background
-                                          : k === "code"
-                                            ? colors.panelAlt
-                                            : colors.panel
-                                        : colorHex(
-                                            `color-mix(in srgb,${colors.accent} ${key === "HoverBg" ? 9 : 12}%,${colors.panel})`,
-                                          )
+                                  k === "progress" && area["reply" + key]
+                                    ? area["reply" + key]
+                                    : key.endsWith("Text") && key !== "Text"
+                                      ? area.commandText || colors.text
+                                      : key === "Border" &&
+                                          ["progress", "command"].includes(k)
+                                        ? colors.muted
+                                        : key === "Text"
+                                          ? colors.text
+                                          : key === "Border"
+                                            ? colors.line
+                                            : key === "Bg"
+                                              ? k === "reply"
+                                                ? colors.background
+                                                : k === "code"
+                                                  ? colors.panelAlt
+                                                  : colors.panel
+                                              : colorHex(
+                                                  `color-mix(in srgb,${colors.accent} ${key === "HoverBg" ? 9 : 12}%,${colors.panel})`,
+                                                )
                                 }
                                 set={(v) =>
                                   edit({
@@ -1559,6 +1633,48 @@ function App() {
                                 }
                               />
                             ))}
+                            {["progress", "command"].includes(k) &&
+                              ["Radius", "Blur"].map((prop) => {
+                                const field = k + prop;
+                                const label =
+                                  prop === "Radius" ? "圆角" : "模糊";
+                                const fallback =
+                                  prop === "Radius"
+                                    ? k === "progress"
+                                      ? 18
+                                      : 14
+                                    : k === "progress"
+                                      ? 20
+                                      : 18;
+                                const set = (value?: number) =>
+                                  edit({
+                                    ...draft,
+                                    areas: { ...area, [field]: value },
+                                  });
+                                return (
+                                  <div className="alpha-row" key={field}>
+                                    <span>{label}</span>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={40}
+                                      aria-label={zones[k] + label}
+                                      value={area[field] ?? fallback}
+                                      onChange={(e) =>
+                                        set(e.currentTarget.valueAsNumber)
+                                      }
+                                    />
+                                    <output>{area[field] ?? fallback}px</output>
+                                    <button
+                                      title={"恢复默认" + label}
+                                      disabled={area[field] == null}
+                                      onClick={() => set()}
+                                    >
+                                      ↺
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             {k === "composer" &&
                               (
                                 [
