@@ -13,6 +13,7 @@ import {
   Store,
   SunMoon,
   Plug,
+  Puzzle,
   Settings,
   Info,
   Sun,
@@ -63,6 +64,7 @@ const pages = [
   "主题市场",
   "壁纸与外观",
   "Codex 连接",
+  "扩展设置",
   "系统设置",
   "关于与更新",
 ];
@@ -74,6 +76,7 @@ const icons = [
   Store,
   SunMoon,
   Plug,
+  Puzzle,
   Settings,
   Info,
 ];
@@ -156,6 +159,7 @@ function colorHex(c: string) {
 function Toggle({ on, set }: { on: boolean; set: (x: boolean) => void }) {
   return (
     <button
+      type="button"
       className={"toggle " + (on ? "active" : "")}
       role="switch"
       aria-checked={on}
@@ -1898,6 +1902,22 @@ function App() {
           </>
         )}
         {page === 7 && (
+          <div className="extensions-grid">
+            <ProfileEditor
+              status={status}
+              initial={p.profile}
+              save={(profile) => settings({ profile }, true)}
+            />
+            <ChatLayoutEditor
+              key={p.chat_width}
+              width={p.chat_width}
+              enabled={p.chat_center}
+              toggle={(chat_center) => settings({ chat_center }, true)}
+              save={(chat_width) => settings({ chat_width })}
+            />
+          </div>
+        )}
+        {page === 8 && (
           <div className="box">
             <Row title="程序外观">
               <select
@@ -1935,7 +1955,7 @@ function App() {
             </Row>
           </div>
         )}
-        {page === 8 && (
+        {page === 9 && (
           <div className="box">
             <img width="72" src="/logo.svg" />
             <h2>Codex Skin</h2>
@@ -2023,3 +2043,318 @@ import { TrayPopup } from "./TrayPopup";
 createRoot(document.getElementById("root")!).render(
   location.search.includes("tray=1") ? <TrayPopup /> : <App />,
 );
+
+function ChatLayoutEditor({
+  width,
+  enabled,
+  toggle,
+  save,
+}: {
+  width: number;
+  enabled: boolean;
+  toggle: (on: boolean) => void;
+  save: (value: number) => void;
+}) {
+  const [value, setValue] = use(String(width));
+  const current = Number(value);
+  const valid = Number.isInteger(current) && current >= 320 && current <= 7680;
+  const size = valid ? current : width;
+  function commit(next: number) {
+    setValue(String(next));
+    if (next !== width) save(next);
+  }
+  return (
+    <section className="extension-card chat-layout" aria-label="对话布局">
+      <div className="ext-heading">
+        <MessagesSquare />
+        <h3>对话居中</h3>
+        <Toggle on={enabled} set={toggle} />
+      </div>
+      <small>让消息和输入框在工作区内居中，窗口变窄时自动适配。</small>
+      <div className="chat-diagram" aria-hidden="true">
+        <div className="mini-window">
+          <div className="mini-nav">
+            <PanelLeft />
+            <i />
+            <i />
+            <i />
+          </div>
+          <div className="mini-page">
+            <div
+              className="mini-thread"
+              style={{ width: `${Math.min(98, (100 * size) / 1920)}%` }}
+            >
+              <i />
+              <i />
+              <i />
+              <div>
+                <ArrowUp />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="ext-width">
+        <label htmlFor="thread-width">最大宽度</label>
+        <div>
+          <input
+            id="thread-width"
+            type="number"
+            aria-label="对话最大宽度（像素）"
+            min={320}
+            max={7680}
+            value={value}
+            onChange={(e) => setValue(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.value = String(width);
+                setValue(String(width));
+              }
+              if (e.key === "Escape" || e.key === "Enter")
+                e.currentTarget.blur();
+            }}
+            onBlur={(e) => {
+              const input = e.currentTarget;
+              commit(
+                input.validity.valid && Number.isInteger(input.valueAsNumber)
+                  ? input.valueAsNumber
+                  : width,
+              );
+            }}
+          />
+          <span>px</span>
+        </div>
+      </div>
+      <div className="width-presets">
+        {[800, 1080, 1360].map((w, i) => (
+          <button
+            type="button"
+            key={w}
+            aria-pressed={size === w}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => commit(w)}
+          >
+            {["紧凑", "标准", "宽屏"][i]}
+            <small>{w} px</small>
+          </button>
+        ))}
+      </div>
+      <small className="ext-hint">
+        可输入 320–7680 px，回车或移出输入框自动保存。
+      </small>
+      <div className="ext-note">
+        <Info />
+        <small>可独立于皮肤使用。开启后，此处的宽度设置优先于 Codex++。</small>
+      </div>
+    </section>
+  );
+}
+
+function ProfileEditor({
+  status,
+  initial,
+  save,
+}: {
+  status: Dict;
+  initial: Dict;
+  save: (profile: Dict) => Promise<void>;
+}) {
+  const [draft, setDraft] = use<Dict>(initial);
+  const [message, notice] = use("");
+  const [busy, pending] = use(false);
+  const picker = useRef<HTMLInputElement>(null);
+  function change(patch: Dict) {
+    setDraft((prev) => ({ ...prev, ...patch }));
+    notice("");
+  }
+  async function choose(file: File) {
+    pending(true);
+    try {
+      if (
+        file.size > 10 * 1024 * 1024 ||
+        !["image/png", "image/jpeg", "image/webp"].includes(file.type)
+      )
+        throw Error();
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 160;
+      const side = Math.min(bitmap.width, bitmap.height);
+      canvas
+        .getContext("2d")!
+        .drawImage(
+          bitmap,
+          (bitmap.width - side) / 2,
+          (bitmap.height - side) / 2,
+          side,
+          side,
+          0,
+          0,
+          160,
+          160,
+        );
+      bitmap.close();
+      change({ avatar: canvas.toDataURL("image/png") });
+    } catch {
+      notice("请选择不超过 10 MB 的 PNG、JPG 或 WebP 图片。");
+    } finally {
+      pending(false);
+    }
+  }
+  return (
+    <form
+      className="extension-card extension-profile"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        pending(true);
+        const profile = {
+          ...draft,
+          name: draft.name.trim(),
+          username: draft.username.trim(),
+          email: draft.email.trim(),
+        };
+        try {
+          await save(profile);
+          setDraft(profile);
+          notice("资料已保存");
+        } catch (err) {
+          notice(String(err));
+        } finally {
+          pending(false);
+        }
+      }}
+    >
+      <div className="ext-heading">
+        <PanelLeft />
+        <h3>虚拟账号资料</h3>
+        <Toggle on={draft.enabled} set={(enabled) => change({ enabled })} />
+      </div>
+      <small>自定义侧栏和账号菜单中的资料，不影响登录身份或订阅。</small>
+      <div className="profile-identity">
+        <div className="profile-avatar">
+          {draft.avatar ? (
+            <img src={draft.avatar} alt="头像预览" />
+          ) : (
+            Array.from(String(draft.name).trim())[0] || <ImagePlus />
+          )}
+        </div>
+        <div className="identity-text">
+          <strong>{draft.name.trim() || "默认名字"}</strong>
+          <small>
+            {draft.username.trim()
+              ? "@" + draft.username.trim().replace(/^@/, "")
+              : draft.email.trim() || "默认资料"}
+          </small>
+        </div>
+        <input
+          hidden
+          style={{ display: "none" }}
+          ref={picker}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void choose(f);
+          }}
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => picker.current?.click()}
+        >
+          <ImagePlus />
+          {draft.avatar ? "更换头像" : "选择头像"}
+        </button>
+        {draft.avatar && (
+          <button
+            type="button"
+            className="remove-avatar"
+            disabled={busy}
+            aria-label="移除头像"
+            title="移除头像"
+            onClick={() => change({ avatar: "" })}
+          >
+            <Trash2 />
+          </button>
+        )}
+      </div>
+      <small className="avatar-format">
+        自动居中裁剪 · PNG、JPG 或 WebP · 最大 10 MB
+      </small>
+      <div className="profile-fields">
+        {Object.entries({
+          name: "名字",
+          username: "用户名",
+          email: "邮箱",
+        }).map(([key, title]) => (
+          <label key={key}>
+            {title}
+            <input
+              aria-label={title}
+              placeholder="留空使用默认值"
+              type={key === "email" ? "email" : "text"}
+              maxLength={key === "email" ? 254 : 64}
+              value={draft[key]}
+              onChange={(e) => change({ [key]: e.target.value })}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="profile-sync">
+        <div>
+          <strong>同步到 Codex++</strong>
+          <small>同步以上资料和头像。关闭同步或退出时恢复原资料。</small>
+        </div>
+        <Toggle
+          on={!!draft.sync_plus}
+          set={(sync_plus) => change({ sync_plus })}
+        />
+      </div>
+      <div className="actions">
+        <div role="status" aria-live="polite">
+          <small>
+            {JSON.stringify(draft) !== JSON.stringify(initial) && !message
+              ? "有未保存的更改"
+              : message}
+          </small>
+          <small>
+            {!initial.enabled
+              ? "资料显示已关闭"
+              : ![
+                    initial.name,
+                    initial.username,
+                    initial.email,
+                    initial.avatar,
+                  ].some(Boolean)
+                ? "使用默认资料"
+                : status.profileWindows
+                  ? `已在 ${status.profileWindows} 个窗口显示`
+                  : status.total
+                    ? "等待账号入口显示"
+                    : "等待 Codex 连接"}
+          </small>
+          {status.profileSync && <small>{status.profileSync}</small>}
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            change({
+              enabled: false,
+              sync_plus: false,
+              name: "",
+              username: "",
+              email: "",
+              avatar: "",
+            })
+          }
+        >
+          清空
+        </button>
+        <button className="primary" disabled={busy}>
+          保存并应用资料
+        </button>
+      </div>
+    </form>
+  );
+}

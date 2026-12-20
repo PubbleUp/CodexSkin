@@ -50,6 +50,7 @@ async fn catalogs() {
 }
 
 mod connection;
+mod profile_sync;
 mod packages;
 use anyhow::{Context, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -69,7 +70,10 @@ use tauri_plugin_autostart::ManagerExt;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(default)]
 struct Prefs {
+    profile: LocalProfile,
     enabled: bool,
+    chat_center: bool,
+    chat_width: u16,
     follow: bool,
     day: String,
     night: String,
@@ -82,10 +86,23 @@ struct Prefs {
     #[serde(rename = "autoUpdate")]
     auto_update: bool,
 }
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct LocalProfile {
+    sync_plus: bool,
+    enabled: bool,
+    name: String,
+    username: String,
+    email: String,
+    avatar: String,
+}
 impl Default for Prefs {
     fn default() -> Self {
         Self {
             enabled: false,
+            profile: LocalProfile::default(),
+            chat_center: false,
+            chat_width: 1400,
             follow: true,
             day: "mist-day".into(),
             night: "mist-night".into(),
@@ -338,6 +355,15 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 patch[key] = value.clone()
             }
             let p: Prefs = serde_json::from_value(patch)?;
+            let profile = &p.profile;
+            ensure!(profile.name.chars().count() <= 64 && profile.username.chars().count() <= 64 && profile.email.len() <= 1024, "账号资料过长");
+            if !profile.avatar.is_empty() {
+                ensure!(profile.avatar.len() <= 200000, "头像过大");
+                let png = profile.avatar.strip_prefix(concat!("data:", "image/png;base64,")).context("头像格式错误")?;
+                let bytes = STANDARD.decode(png)?;
+                ensure!(image::guess_format(&bytes)? == image::ImageFormat::Png && image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png).into_dimensions()? == (160,160), "头像格式错误");
+            }
+            ensure!((320..=7680).contains(&p.chat_width), "对话宽度范围 320–7680 px");
             ensure!(p.port >= 1024, "端口范围 1024–65535");
             for key in [&p.day, &p.night, &p.selected] {
                 library::load_stored_dream_skin_theme(dir, key)?;
