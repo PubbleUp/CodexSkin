@@ -34,10 +34,10 @@
     const base=color||defaultColor||(key==='replyBg'?'var(--cskin-ds-bg)':key==='codeBg'?'var(--cskin-ds-panel-2)':'var(--cskin-ds-panel)');
     return `rgb(from ${base} r g b / ${alpha})`;
   }
-  function codexPlusSkinAreaCss(colors,transparency={}) {
+  function codexPlusSkinAreaCss(colors,transparency={},inheritReplyBackground=false) {
     const rules = [];
     for (const [area, , selector] of codexPlusSkinAreas) {
-      const inheritReply = area === "progress" && !theme.areas?.progressBg && Number.isFinite(transparency.replyBg);
+      const inheritReply = area === "progress" && inheritReplyBackground;
       const bg = areaBackground(colors,transparency,area+"Bg",inheritReply ? 'var(--cskin-ds-bg)' : undefined);
       const text = codexPlusSkinAreaColor(colors[area + "Text"]);
       if (area === "progress" || area === "command") {
