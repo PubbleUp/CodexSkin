@@ -15,12 +15,14 @@
       if (!index) return selector;
       const preferred = selectors.slice(0, index).join(",");
       return `${selector}:not(:is(${preferred}) *):not(:has(${preferred}))`;
-    }).join(", ");
+    }).filter((_, index) => index !== 1).join(", ");
   const codexPlusSkinAreas = [
     ["nav", "顶部导航栏", '[class~="group/application-menu-top-bar"], [class*="ApplicationMenuTopBar"], [data-app-shell-titlebar], .app-header-tint'],
     ["sidebar", "左侧菜单栏", 'aside.app-shell-left-panel, [data-app-shell-left-panel], nav[data-app-navigation-rail]'],
     ["prompt", "我的消息", promptSurface],
     ["reply", "助手回复", replySurface],
+    ["progress", "过程回复", `${stepBubble}:not(${assistantBubble},${assistantBubble} *)`],
+    ["command", "命令执行", '[data-local-conversation-item-target-ids]'],
     ["composer", "输入框", '.composer-surface-chrome, [class*="_ComposerLayoutRoot_"], [data-composer-surface-variant][data-composer-radius-variant]'],
   ];
   const codexPlusSkinAreaColor = (value) => typeof value === "string" && /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/i.test(value) ? value : "";
@@ -35,8 +37,26 @@
   function codexPlusSkinAreaCss(colors,transparency={}) {
     const rules = [];
     for (const [area, , selector] of codexPlusSkinAreas) {
-      const bg = areaBackground(colors,transparency,area+"Bg");
+      const inheritReply = area === "progress" && !theme.areas?.progressBg && Number.isFinite(transparency.replyBg);
+      const bg = areaBackground(colors,transparency,area+"Bg",inheritReply ? 'var(--cskin-ds-bg)' : undefined);
       const text = codexPlusSkinAreaColor(colors[area + "Text"]);
+      if (area === "progress" || area === "command") {
+        const card = `html[data-cskin-skin="active"] :is(${selector})`;
+        const radius = colors[area + "Radius"];
+        const blur = colors[area + "Blur"];
+        const border = areaBackground(colors, transparency, area + "Border", "var(--cskin-ds-muted)");
+        if (border) rules.push(`${card}{border-color:${border}!important}`);
+        if (Number.isFinite(radius)) rules.push(`${card}{border-radius:${n(radius,0,0,40)}px!important}`);
+        if (Number.isFinite(blur)) rules.push(`${card}{backdrop-filter:blur(${n(blur,0,0,40)}px) saturate(${area === "progress" ? 125 : 120}%) brightness(${area === "progress" ? 104 : 102}%)!important}`);
+        if (area === "command") {
+          for (const status of ["Success", "Failure"]) {
+            const color = codexPlusSkinAreaColor(colors["command" + status + "Text"]);
+            if (!color) continue;
+            const target = `${card}[data-cskin-result="${status}"]`;
+            rules.push(`${target},${target} :is(button,span,div,label,summary,[role="button"]):not(pre *,code *,[data-code-block] *,[role="menu"] *,[role="dialog"] *){color:${color}!important}`);
+          }
+        }
+      }
       if (area !== "nav" && area !== "sidebar" && area !== "composer" && !bg && !text) continue;
       // 优先于主题包的 !important；限于对应区域，不修改工具弹层和代码高亮。
       const base = 'html[data-cskin-skin="active"] :is(' + selector + ')';
@@ -82,8 +102,8 @@
       }
       if (bg) {
         rules.push(base + '{background:' + bg + ' !important;transition:background-color 0s !important}');
-        if (area === "reply" || area === "prompt") {
-          const inner=area==='reply'?`${stepBubble},${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},[data-message-author-role="user"],[data-markdown-text-style="user-message"]`;
+        if (area === "reply" || area === "progress" || area === "prompt") {
+          const inner=area!=='prompt'?`${stepBubble},${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},[data-message-author-role="user"],[data-markdown-text-style="user-message"]`;
           rules.push(`${base} :is(${inner}):not(pre,code,pre *,code *,[data-code-block] *){background:transparent!important}`);
         }
         if (area === "nav") rules.push(base + '::after{background:none !important}');
@@ -91,12 +111,47 @@
       }
       if (text) {
         const children = area === "composer" ? 'textarea, [contenteditable="true"], .ProseMirror, .ProseMirror *'
-          : area === "prompt" || area === "reply" ? 'p, span, li, strong, em, h1, h2, h3, h4, h5, h6, th, td, blockquote, div'
-          : 'button, a, span, label, div, [role="button"], [role="treeitem"]';
+          : area === "prompt" || area === "reply" || area === "progress" ? 'p, span, li, strong, em, h1, h2, h3, h4, h5, h6, th, td, blockquote, div'
+          : 'button, a, span, label, div, summary, [role="button"], [role="treeitem"]';
         const color = '{color:' + text + ' !important}';
         rules.push(base + ', ' + base + ' :is(' + children + '):not(pre *, code *, [role="menu"] *, [role="dialog"] *, [data-codex-plus-ext] *)' + color);
         if (area === "composer") rules.push(base + ' p.placeholder::after,' + base + ' textarea::placeholder' + color);
       }
     }
     return rules.join("\n");
+  }
+  function watchCommandResults(colors) {
+    if (![colors.commandSuccessText, colors.commandFailureText].some(codexPlusSkinAreaColor)) return;
+    const selector = "[data-local-conversation-item-target-ids]";
+    function update(el) {
+      const header = el.querySelector('summary,button,[role="button"]') || el;
+      const label = (header.getAttribute("aria-label") || header.textContent).trim();
+      const status = header.dataset.status || el.dataset.status;
+      const result = /^(failed|failure|error)$/i.test(status) ? "Failure"
+        : /^(success|succeeded)$/i.test(status) ? "Success"
+        : /^(命令执行未成功|命令执行失败|Command failed\b)/i.test(label) ? "Failure"
+        : /^(命令已在.+?运行完成|命令执行成功|Command (?:completed|succeeded)\b)/i.test(label) ? "Success" : "";
+      if (result) el.dataset.cskinResult = result;
+      else el.removeAttribute("data-cskin-result");
+    }
+    document.querySelectorAll(selector).forEach(update);
+    const observer = new MutationObserver(records => {
+      const cards = new Set();
+      for (const record of records) {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        const card = target?.closest(selector);
+        if (card) cards.add(card);
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches(selector)) cards.add(node);
+          node.querySelectorAll(selector).forEach(el => cards.add(el));
+        }
+      }
+      cards.forEach(update);
+    });
+    observer.observe(document.body, {subtree:true, childList:true, characterData:true, attributeFilter:["data-status","aria-label","data-local-conversation-item-target-ids"]});
+    return () => {
+      observer.disconnect();
+      document.querySelectorAll("[data-cskin-result]").forEach(el => el.removeAttribute("data-cskin-result"));
+    };
   }

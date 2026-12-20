@@ -7,7 +7,18 @@ window.__skinLease?.stop();
 const n=(v,def,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(v,max)):def;
 const w=theme.wall||{}, blur=n(w.blur,0,0,24), x=n(w.x,50,0,100),y=n(w.y,50,0,100), scale=Math.max(n(w.scale,100,100,200)/100,1+blur*.004);
 const video=source.startsWith('data:video/');
-const area=theme.areas||{};
+const area={...theme.areas};
+const alpha={...theme.transparency};
+// Old themes painted streaming messages with the assistant palette.
+for(const suffix of ['Bg','Text','Border']){
+ const key='progress'+suffix;
+ if(!area[key]){
+   area[key]=area['reply'+suffix];
+   if(suffix==='Bg'&&!Number.isFinite(alpha[key])&&Number.isFinite(alpha.replyBg)){
+     alpha[key]=alpha.replyBg;
+   }
+ }
+}
 const panel='var(--cskin-ds-panel)',accent='var(--cskin-ds-green)';
 let css=`@layer codexSkinControls,codexSkinTheme;@layer codexSkinControls{
 html[data-cskin-skin]{--cskin-proof:ready!important;${w.x!=null||w.y!=null?`--cskin-ds-art-position:${x}% ${y}%!important;`:''}}
@@ -19,9 +30,10 @@ html[data-cskin-art-wide=true] body::before{pointer-events:none!important;conten
 html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
 main[data-cskin-video-host]::before{background-image:none!important}
 main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
-${codexPlusSkinAreaCss(area,theme.transparency)}
+${codexPlusSkinAreaCss(area,alpha)}
 `;
 for(const [name,selector] of [...codexPlusSkinAreas.map(([name,,sel])=>[name,sel]),['code','pre:not([data-code-block] *), [data-code-block]'],['menu','[role=menu], [role=listbox]']]){
+ if(name==="command"||name==="progress") continue;
  const base=`html[data-cskin-skin] :is(${selector})`;
  for(const [key,prop] of [['Border','border-color'],['Bg','background-color'],['Text','color']]){
  const c=key==="Bg"?areaBackground(area,theme.transparency,name+key):codexPlusSkinAreaColor(area[name+key]);if(c&&(key==='Border'||['code','menu'].includes(name))) css+=`${base}{${prop}:${c}!important}`;
@@ -50,8 +62,9 @@ if(typeof photo?.dataUrl==="string" && photo.dataUrl.length<=245760 && photo.ena
  companion.style.cssText=`position:absolute;pointer-events:none;max-height:160px;object-fit:contain;bottom:${n(photo.offsetY,4,-250,250)}px;${left?'right':'left'}:calc(100% + ${n(photo.offsetX,0,-250,250)}px);width:${n(photo.width,96,20,250)}px`;host.append(companion)};
  sync();listener=new MutationObserver(()=>{if(!companion.isConnected&&document.querySelector('.composer-surface-chrome,[class*="_ComposerLayoutRoot_"],[data-composer-surface-variant]'))sync()});listener.observe(document.body,{childList:true,subtree:true});
 }
+const stopResults=watchCommandResults(area);
 let timer;
-const stop=()=>{clearTimeout(timer);listener?.disconnect();companion?.remove();state.cleanup();delete window.__skinLease};
+const stop=()=>{clearTimeout(timer);stopResults?.();listener?.disconnect();companion?.remove();state.cleanup();delete window.__skinLease};
 window.__skinLease={stop,revision,beat(){clearTimeout(timer);timer=setTimeout(stop,lease);state.ensure({root:true,parts:false});return root.getAttribute('data-cskin-skin')==='active' && getComputedStyle(root).getPropertyValue('--cskin-proof').trim()==='ready'}};
 return window.__skinLease.beat()?'applied':'unverified';
 })
