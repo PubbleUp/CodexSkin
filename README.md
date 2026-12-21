@@ -21,7 +21,7 @@ Codex Skin 是一款面向 Windows 和 macOS 的独立 Codex 主题管理器。�
 
 ---
 
-> **版本**: v2.1.0
+> **版本**: v2.1.1
 > **作者**: PubbleUp
 > **更新人**: PubbleUp
 > **更新日期**: 2026-12-20
