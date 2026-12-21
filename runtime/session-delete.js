@@ -1,7 +1,7 @@
-(lease = 22000, revision = '') => {
+(lease = 22000, revision = '', shortcut = 'Delete', shortcutFromEvent) => {
   if (!document.body || !document.head) return { ready: false, rows: 0 };
   const previous = window.__cskinSessionDelete;
-  if (previous?.revision === revision) return previous.beat();
+  if (previous?.revision === revision) return previous.beat(shortcut);
   previous?.stop();
 
   const idAttr = 'data-app-action-sidebar-thread-id';
@@ -9,49 +9,23 @@
   const archiveAttr = 'data-sidebar-archive-thread-id';
   const disabledAttr = 'data-sidebar-thread-actions-disabled';
   const rowSelector = `[${idAttr}]`;
-  const owned = 'data-cskin-session-delete-row';
-  const titleWidth = '--cskin-session-delete-title-width';
   const plus = '.codex-delete-button, [data-codex-plus-row-action="builtin:session-delete:rowAction:session-delete"]';
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const controls = new AbortController();
-  const tracked = new Set();
-  let native, loading, deadline, frame, hover, focus, current, opening, noticeTimer;
+  let native, loading, deadline, opening, noticeTimer, binding;
 
+  // Hide only sidebar delete actions, even when the native delete API is unavailable.
+  const group = '.codex-session-actions';
+  const onlyDelete = `${group}:has(> :is(${plus}):only-child)`;
   const style = document.createElement('style');
   style.textContent = `@layer codexSkinSessionDelete {
-    [${owned}] { position:relative }
-    [${owned}] :is(${plus}) { visibility:hidden!important; opacity:0!important; pointer-events:none!important }
-    [${owned}]:has([data-cskin-session-delete-button]:not([hidden])) [data-thread-title] {
-      max-width:var(${titleWidth}, 100%)!important;
-    }
-    [${owned}] .codex-session-actions:has(> [data-cskin-session-delete-button]:not([hidden])) { opacity:1!important }
-    [data-cskin-session-delete-button] {
-      all:initial!important; position:absolute!important; display:grid!important; place-items:center!important;
-      width:24px!important; height:24px!important; z-index:50!important; border-radius:6px!important;
-      color:var(--color-text-secondary, CanvasText)!important; cursor:pointer!important; -webkit-app-region:no-drag!important;
-    }
-    [data-cskin-session-delete-button]:hover { background:var(--color-token-list-hover-background, ButtonFace)!important }
-    [data-cskin-session-delete-button][hidden] { display:none!important }
+    ${rowSelector} :is(${plus}), ${rowSelector} ${onlyDelete} { display:none!important }
     [data-cskin-session-delete-notice] {
       position:fixed; z-index:51; bottom:20px; left:16px; max-width:calc(100vw - 32px); padding:8px 12px;
       color:var(--color-text-primary, CanvasText); background:var(--color-surface-elevated-secondary, Canvas);
       box-shadow:var(--shadow-dropdown-overlay, 0 2px 10px #0003); border-radius:8px; pointer-events:none;
     }
   }`;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.tabIndex = -1;
-  button.hidden = true;
-  button.setAttribute('data-cskin-session-delete-button', '');
-  button.setAttribute('aria-label', '删除会话');
-  button.setAttribute('aria-keyshortcuts', 'Delete');
-  button.title = '删除会话';
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  for (const [key, value] of Object.entries({ width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'aria-hidden': 'true' })) svg.setAttribute(key, value);
-  const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5');
-  svg.append(path);
-  button.append(svg);
   const notice = document.createElement('div');
   notice.setAttribute('data-cskin-session-delete-notice', '');
   notice.setAttribute('role', 'status');
@@ -90,7 +64,6 @@
       }
     } finally {
       loading = false;
-      if (!controls.signal.aborted) scan();
     }
   }
 
@@ -134,144 +107,162 @@
     try { if (scope?.get(native.available, ref) === true) return { scope, ref }; } catch {}
   }
 
-  function scan() {
-    if (!native) return;
-    if (!style.isConnected) document.head.append(style);
+  // Codex++ also constrains title width on hover/focus via this attribute.
+  // Keep its group mounted so it won't keep recreating the missing action.
+  const plusRow = 'data-codex-delete-row';
+  const suppressed = new Set();
+  function restore(row) {
+    if (!row.hasAttribute(plusRow) && row.querySelector(group)) row.setAttribute(plusRow, 'true');
+    suppressed.delete(row);
+  }
+  function syncRow(row) {
+    if (row.isConnected && row.matches(rowSelector) && row.querySelector(onlyDelete)) {
+      if (row.getAttribute(plusRow) === 'true') {
+        suppressed.add(row);
+        row.removeAttribute(plusRow);
+      }
+    } else if (suppressed.has(row)) restore(row);
+  }
+  function refreshGroups() {
+    // Existing mixed groups have already measured the now-hidden button.
+    if (typeof window.__codexPlusResizeHandler === 'function' && document.querySelector(`${rowSelector} ${group} > :is(${plus})`)) {
+      window.__codexPlusResizeHandler();
+    }
+  }
+  function protectSidebar() {
+    document.head.append(style);
+    document.querySelectorAll(`${rowSelector}:has(${group})`).forEach(syncRow);
+    refreshGroups();
+  }
+  const changes = new MutationObserver(records => {
     const rows = new Set();
-    for (const row of document.querySelectorAll(rowSelector)) {
-      if (!eligible(row)) continue;
-      rows.add(row);
-      if (!row.hasAttribute(owned)) row.setAttribute(owned, '');
+    for (const record of records) {
+      const row = record.target.closest(rowSelector);
+      if (row) rows.add(row);
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element) || row) continue;
+        if (node.matches(rowSelector)) rows.add(node);
+        node.querySelectorAll(rowSelector).forEach(child => rows.add(child));
+      }
     }
-    for (const row of tracked) if (!rows.has(row)) row.removeAttribute(owned);
-    tracked.clear();
-    for (const row of rows) tracked.add(row);
-    position();
-  }
+    for (const row of suppressed) if (!row.isConnected || !row.matches(rowSelector)) restore(row);
+    rows.forEach(syncRow);
+  });
+  changes.observe(document.body, { subtree: true, childList: true, attributes: true,
+    attributeFilter: [idAttr, plusRow, 'data-codex-plus-row-action'] });
 
-  function position() {
-    const row = hover?.isConnected ? hover : focus?.isConnected ? focus : document.querySelector(`${rowSelector}:hover`);
-    const next = tracked.has(row) ? row : null;
-    if (current !== next) current?.style.removeProperty(titleWidth);
-    current = next;
-    const bounds = current?.getBoundingClientRect();
-    if (!bounds?.width || !bounds.height || bounds.bottom < 0 || bounds.top >= innerHeight) {
-      current?.style.removeProperty(titleWidth);
-      button.hidden = true;
-      button.remove();
-      return;
-    }
-    const slot = current.querySelector(plus)?.getBoundingClientRect();
-    const nativeButtons = [...current.querySelectorAll('button')].filter(el => el !== button).map(el => el.getBoundingClientRect())
-      .filter(rect => rect.width > 0 && rect.width <= 34 && rect.left > bounds.right - 85 && rect.right <= bounds.right);
-    // Keep the shortcut within the row so the host's :hover title and action layout stays active.
-    // Reuse Codex++'s action group when present so its layout scan doesn't count our button as a native action.
-    const group = current.querySelector('.codex-session-actions');
-    const groupBounds = group?.getBoundingClientRect();
-    const holder = groupBounds?.width ? group : current;
-    const anchor = holder === group ? groupBounds : bounds;
-    const right = Math.min(bounds.right - 4, ...(groupBounds?.width ? [groupBounds.left - 2] : []), ...nativeButtons.map(rect => rect.left - 2));
-    const x = slot?.width ? slot.left + (slot.width - 24) / 2 : right - 24;
-    const left = Math.max(bounds.left, x);
-    const title = current.querySelector('[data-thread-title]');
-    if (title) {
-      const width = `${Math.max(0, left - title.getBoundingClientRect().left - 4)}px`;
-      if (current.style.getPropertyValue(titleWidth) !== width) current.style.setProperty(titleWidth, width);
-    }
-    button.style.setProperty('left', `${left - anchor.left - holder.clientLeft}px`, 'important');
-    button.style.setProperty('top', `${bounds.top + (bounds.height - 24) / 2 - anchor.top - holder.clientTop}px`, 'important');
-    if (button.parentElement !== holder) holder.append(button);
-    button.hidden = false;
-  }
-
-  function schedule() {
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; scan(); });
-  }
-
-  function report() {
-    notice.textContent = '暂时无法打开删除确认，请重新选择会话后再试。';
+  function report(message = '暂时无法打开删除确认，请重新选择会话后再试。') {
+    notice.textContent = message;
     if (!notice.isConnected) document.body.append(notice);
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => notice.remove(), 4200);
   }
 
-  function rowFor(target) { return target instanceof Element ? target.closest(rowSelector) : null; }
-  function on(type, fn) { window.addEventListener(type, fn, { capture: true, signal: controls.signal }); }
-  function consume(event) { event.preventDefault(); event.stopImmediatePropagation(); }
-  async function activate(row) {
-    if (opening || !row) return;
-    const chosen = eligible(row);
-    if (!chosen) { report(); schedule(); return; }
+  async function activate(row, chosen) {
     opening = true;
     try {
       await native.open(chosen.scope, [chosen.ref], { returnFocusTo: row.querySelector('a[href]') || row });
     } catch {
-      if (!controls.signal.aborted) report();
+      if (!controls.signal.aborted && binding) report();
     } finally {
       opening = false;
-      if (!controls.signal.aborted) schedule();
     }
   }
 
-  on('pointerover', event => {
-    hover = rowFor(event.target);
-    position();
-  });
-  on('pointerout', event => {
-    if (rowFor(event.relatedTarget) === hover) return;
-    hover = null;
-    position();
-  });
-  on('focusin', event => { focus = rowFor(event.target); position(); });
-  on('focusout', () => { focus = null; position(); });
-  on('scroll', position);
-  on('resize', position);
-  on('pointerdown', event => { if (button.contains(event.target)) consume(event); });
-  on('click', event => {
-    if (button.contains(event.target)) {
-      consume(event);
-      if (event.isTrusted) void activate(current);
-    } else if (event.target instanceof Element && event.target.closest(plus)?.closest(`[${owned}]`)) {
-      consume(event);
+  // Codex can move focus to the conversation or composer after a row click.
+  // Follow only that explicit click through navigation, never hover or selection alone.
+  let cancelFocus;
+  function keepRowFocus(event) {
+    cancelFocus?.();
+    const target = event.target;
+    if (!binding || !event.isTrusted || event.button !== 0 || event.detail !== 1 ||
+        event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || !(target instanceof Element)) return;
+    const row = target.closest(rowSelector);
+    if (!row || target.isContentEditable || target.closest('button, input, textarea, select, [role="textbox"], [role="menu"], dialog, [role="dialog"], .codex-session-actions')) return;
+    const control = target.closest('[role="button"], a, [tabindex]');
+    if (control && control !== row && !control.matches('[data-interactive-row-link]')) return;
+    const ref = refFrom(row);
+    if (!ref) return;
+    const pending = new AbortController();
+    const options = { capture: true, signal: pending.signal };
+    const timer = setTimeout(cancel, 700);
+    function cancel() {
+      clearTimeout(timer);
+      pending.abort();
+      cancelFocus = undefined;
     }
-  });
-  on('keydown', event => {
-    if (event.key !== 'Delete' || !event.isTrusted || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-    const row = rowFor(event.target);
-    if (!tracked.has(row) || (event.target !== row && !event.target.matches('[data-interactive-row-link]')) || event.target.isContentEditable) return;
-    consume(event);
-    if (!event.repeat) void activate(row);
-  });
+    function restoreFocus() {
+      if (pending.signal.aborted) return;
+      const active = document.activeElement;
+      if (active === row || (active?.matches('[data-interactive-row-link]') && row.contains(active))) return;
+      if (active !== document.body && !active?.matches('[role="region"], [data-composer-markdown], [data-codex-composer], main')) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="menu"][data-state="open"]')) return;
+      const same = el => {
+        const now = refFrom(el);
+        return now?.threadId === ref.threadId && now.hostId === ref.hostId;
+      };
+      const current = same(row) ? row : [...document.querySelectorAll(rowSelector)].find(same);
+      if (current && !current.querySelector('input, textarea, [contenteditable="true"]')) {
+        current.focus({ preventScroll: true });
+      }
+    }
+    cancelFocus = cancel;
+    for (const type of ['pointerdown', 'keydown', 'beforeinput', 'compositionstart', 'contextmenu']) window.addEventListener(type, cancel, options);
+    window.addEventListener('blur', cancel, { signal: pending.signal });
+    window.addEventListener('focusin', () => requestAnimationFrame(restoreFocus), options);
+    requestAnimationFrame(restoreFocus);
+  }
+  window.addEventListener('click', keepRowFocus, { capture: true, signal: controls.signal });
 
-  const changes = new MutationObserver(records => {
-    if (records.some(record => record.type === 'attributes' || rowFor(record.target) ||
-      [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element && (node.matches(rowSelector) || node.querySelector(rowSelector))))) schedule();
-  });
-  changes.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: [idAttr, hostAttr, archiveAttr, disabledAttr, 'aria-disabled'] });
+  function onKey(event) {
+    const target = event.target;
+    if (!event.isTrusted || event.defaultPrevented || !(target instanceof Element) || target !== document.activeElement) return;
+    const row = target.closest(rowSelector);
+    if (!row || (target !== row && !target.matches('[data-interactive-row-link]')) || target.isContentEditable ||
+        target.closest('input, textarea, select, [role="textbox"], [role="dialog"], dialog')) return;
+    if (shortcutFromEvent(event) !== binding) return;
+    const chosen = eligible(row);
+    if (!chosen) {
+      if (!event.repeat) report(native ? 'Codex 暂不支持删除这条会话。' : '正在等待 Codex 加载删除功能，请稍后重试。');
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat && !opening) void activate(row, chosen);
+  }
 
   function stop() {
+    cancelFocus?.();
     controls.abort();
     clearTimeout(deadline);
     clearTimeout(noticeTimer);
-    cancelAnimationFrame(frame);
     changes.disconnect();
-    for (const row of tracked) row.removeAttribute(owned);
-    tracked.clear();
-    current?.style.removeProperty(titleWidth);
-    button.remove();
+    suppressed.forEach(restore);
     style.remove();
+    refreshGroups();
     notice.remove();
     delete window.__cskinSessionDelete;
   }
 
-  function beat() {
+  function beat(next = binding) {
     clearTimeout(deadline);
     deadline = setTimeout(stop, lease);
-    if (native) scan();
-    else void discover();
-    return { ready: !!native, rows: tracked.size };
+    if (!style.isConnected) protectSidebar();
+    if (next !== binding) {
+      cancelFocus?.();
+      binding = next;
+      if (binding) window.addEventListener('keydown', onKey, { capture: true, signal: controls.signal });
+      else {
+        window.removeEventListener('keydown', onKey, true);
+        notice.remove();
+      }
+    }
+    if (!binding) return { ready: false, rows: 0 };
+    if (!native) void discover();
+    const rows = native ? [...document.querySelectorAll(rowSelector)].filter(eligible).length : 0;
+    return { ready: !!native, rows };
   }
 
   window.__cskinSessionDelete = { revision, beat, stop };
-  return beat();
+  return beat(shortcut);
 }

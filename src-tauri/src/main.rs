@@ -73,6 +73,7 @@ struct Prefs {
     profile: LocalProfile,
     enabled: bool,
     session_delete: bool,
+    session_delete_shortcut: String,
     chat_center: bool,
     chat_width: u16,
     follow: bool,
@@ -102,6 +103,7 @@ impl Default for Prefs {
         Self {
             enabled: false,
             session_delete: false,
+            session_delete_shortcut: "Delete".into(),
             profile: LocalProfile::default(),
             chat_center: false,
             chat_width: 1400,
@@ -118,6 +120,18 @@ impl Default for Prefs {
         }
     }
 }
+#[test]
+fn session_delete_preferences_round_trip() {
+    let mut prefs: Prefs = serde_json::from_str(r#"{"session_delete":true}"#).unwrap();
+    assert_eq!(prefs.session_delete_shortcut, "Delete");
+    prefs.session_delete_shortcut = "Ctrl+Shift+D".into();
+    prefs.session_delete = false;
+    let saved = serde_json::to_vec_pretty(&prefs).unwrap();
+    let restored: Prefs = serde_json::from_slice(&saved).unwrap();
+    assert!(!restored.session_delete);
+    assert_eq!(restored.session_delete_shortcut, "Ctrl+Shift+D");
+}
+
 impl Prefs {
     fn current(&self, dark: bool) -> &str {
         if !self.follow {

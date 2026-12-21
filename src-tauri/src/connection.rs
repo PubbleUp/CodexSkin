@@ -79,7 +79,6 @@ pub struct Monitor {
     seen: std::collections::HashSet<String>,
     last_port: u16,
     touched: bool,
-    delete_touched: bool,
 }
 impl Monitor {
     pub async fn sync(
@@ -114,12 +113,15 @@ impl Monitor {
             ]
             .iter()
             .any(|v| !v.is_empty());
-        let enabled = (pref.enabled || pref.chat_center || show_profile || pref.session_delete) && !quit;
-        let session_delete = pref.session_delete.then(|| format!(
-            "({})(undefined,{})",
+        // Sidebar button suppression stays active independently of all feature toggles.
+        let binding = pref.session_delete.then_some(&pref.session_delete_shortcut);
+        let session_delete = format!(
+            "({})(undefined,{},{},{})",
             include_str!("../../runtime/session-delete.js"),
-            json!(&state.instance)
-        ));
+            json!(&state.instance),
+            json!(binding),
+            include_str!("../../runtime/shortcut.js").replace("export default ", "")
+        );
         let chat = if pref.chat_center {
             format!(
                 "({})({})",
@@ -157,7 +159,7 @@ impl Monitor {
             total += 1;
             present.insert(key.to_owned());
             let endpoint = format!("ws://127.0.0.1:{port}/devtools/page/{key}");
-            if !enabled {
+            if quit {
                 if self.touched || manual {
                     let _ = timeout(
                         Duration::from_secs(2),
@@ -172,19 +174,11 @@ impl Monitor {
             }
             self.seen.insert(key.to_owned());
             self.touched = true;
-            if let Some(script) = &session_delete {
-                if let Ok(Ok(status)) = timeout(Duration::from_secs(2), eval(&endpoint, script)).await
-                    && status["ready"] == true
-                {
-                    delete_windows += 1;
-                    delete_rows += status["rows"].as_u64().unwrap_or_default();
-                }
-            } else if self.delete_touched {
-                let _ = timeout(
-                    Duration::from_secs(2),
-                    eval(&endpoint, "window.__cskinSessionDelete?.stop()"),
-                )
-                .await;
+            if let Ok(Ok(status)) = timeout(Duration::from_secs(2), eval(&endpoint, &session_delete)).await
+                && status["ready"] == true
+            {
+                delete_windows += 1;
+                delete_rows += status["rows"].as_u64().unwrap_or_default();
             }
             if !matches!(
                 timeout(Duration::from_secs(2), eval(&endpoint, &chat)).await,
@@ -272,11 +266,10 @@ impl Monitor {
             }
         }
         self.seen.retain(|k| present.contains(k));
-        if !enabled {
+        if quit {
             self.touched = false;
             self.seen.clear()
         }
-        self.delete_touched = pref.session_delete && enabled;
         json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error})
     }
 }

@@ -1323,6 +1323,30 @@ h4 {
   align-items: center;
   gap: 10px;
 }
+.ext-shortcut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 10px;
+}
+.ext-shortcut span {
+  margin-right: auto;
+}
+.ext-shortcut [aria-pressed] {
+  min-width: 92px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ext-shortcut [aria-pressed="true"] {
+  color: var(--green);
+  background: var(--tint);
+  border-color: var(--green);
+}
+.ext-shortcut ~ small {
+  display: block;
+}
 .ext-heading {
   margin-bottom: 7px;
 }
