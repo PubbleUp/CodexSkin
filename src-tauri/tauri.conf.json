@@ -25,6 +25,7 @@
         "width": 278,
         "height": 248,
         "decorations": false,
+        "transparent": true,
         "resizable": false,
         "maximizable": false,
         "minimizable": false,
