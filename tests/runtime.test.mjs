@@ -614,3 +614,39 @@ test("fitted wallpaper blurs the exposed bands while keeping the original sharp"
     }
   }
 });
+
+test("thread footer lets wallpaper through below the composer without clearing the editor", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 800, height: 480 } });
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 } main { height: 100vh }
+    .footer { position: absolute; inset: auto 0 0; height: 120px }
+    .footer::before, .footer::after { content: ""; position: absolute; inset-inline: 16px; pointer-events: none }
+    .footer::before { top: 50%; bottom: 16px; background: linear-gradient(transparent, #131b29 60%) }
+    .footer::after { bottom: 0; height: 16px; background: #131b29 }
+    [data-composer-body] { position: relative; margin: auto; width: 320px; height: 104px; background: #103033 }
+  </style><main data-app-shell-main-surface>
+    <div class="footer pointer-events-none absolute"><div data-thread-scroll-footer="true">
+      <div class="thread-composer-column"><div data-thread-composer-backdrop><div data-composer-body></div></div></div>
+    </div></div></main>`);
+  const footer = page.locator(".footer");
+  const band = () => page.screenshot({ clip: { x: 20, y: 420, width: 160, height: 60 } });
+  const theme = { wall: { layout: "contain" }, art: { taskMode: "ambient" } };
+  const args = [theme, img, read("base.css"), "", "footer"];
+  await page.evaluate(`${script}(...${JSON.stringify(args)})`);
+  await page.waitForSelector('html[data-cskin-art-ready="true"]');
+  await page.evaluate(async () => {
+    const image = new Image();
+    image.src = getComputedStyle(document.body, "::before").backgroundImage.slice(5, -2);
+    await image.decode();
+  });
+  assert.equal(await page.locator("[data-composer-body]").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(16, 48, 51)");
+  const actual = await band();
+  await footer.evaluate(el => { el.style.visibility = "hidden"; });
+  assert.ok(actual.equals(await band()), "the exposed bottom band must match the unobstructed wallpaper");
+  await footer.evaluate(el => { el.style.visibility = ""; });
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.match(await footer.evaluate(el => getComputedStyle(el, "::before").backgroundImage), /linear-gradient/);
+  assert.equal(await footer.evaluate(el => getComputedStyle(el, "::after").backgroundColor), "rgb(19, 27, 41)");
+});

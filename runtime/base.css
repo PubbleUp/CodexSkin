@@ -1591,6 +1591,15 @@ html[data-cskin-skin="active"] [data-local-conversation-final-assistant="true"][
   }
 }
 
+/* Codex 26.1215 draws a gradient and a solid strip on the footer wrapper.
+   Clear only those two decorations, keeping the editor and its controls intact. */
+html[data-cskin-skin="active"]:not([data-cskin-task-mode="off"])
+  .pointer-events-none.absolute:has(> [data-thread-scroll-footer] [data-thread-composer-backdrop] [data-composer-body])::before,
+html[data-cskin-skin="active"]:not([data-cskin-task-mode="off"])
+  .pointer-events-none.absolute:has(> [data-thread-scroll-footer] [data-thread-composer-backdrop] [data-composer-body])::after {
+  background: transparent !important;
+}
+
 /* Codex 26.930 footer paint layers. Keep the native footer/composer geometry
    and hit targets; clear only the aria-hidden, pointer-inert decorations. */
 html[data-cskin-skin="active"][data-cskin-art-wide="true"]:not([data-cskin-task-mode="off"])
