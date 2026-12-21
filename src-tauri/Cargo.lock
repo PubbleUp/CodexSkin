@@ -500,12 +500,17 @@ dependencies = [
 
 [[package]]
 name = "codex-skin"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "block2",
  "futures-util",
  "image",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-graphics",
+ "objc2-foundation",
  "reqwest 0.12.28",
  "semver",
  "serde",

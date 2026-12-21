@@ -17,9 +17,10 @@ if (!win || !secret || version !== config.version)
   );
 const dir = resolve(win, ".."),
   name = basename(win);
+const setup = `CodexSkin-${version}-windows-x64-setup`;
 if (
-  !name.startsWith(`CodexSkin-${version}-windows-x64-setup-`) ||
-  !/-\d{8}-\d{6}\.exe$/.test(name)
+  name !== `${setup}.exe` &&
+  !(name.startsWith(setup) && /^-\d{8}-\d{6}\.exe$/.test(name.slice(setup.length)))
 )
   throw Error("Windows package version or name mismatch");
 const platforms = {},
