@@ -24,18 +24,13 @@
 
 ## 2. 从同一个标签打包
 
-Windows 本地构建和 macOS Actions 都使用第 1 步记录的提交 SHA。建议 Windows 使用一个干净的独立工作区，避免把主工作区的改动或上一次构建的安装包混进来。在仓库根目录运行以下命令，按提示输入尚未使用的工作区绝对路径：
+推送新版本标签会触发 [Codex Skin Native Builds](https://github.com/PubbleUp/CodexSkin/actions/workflows/native.yml)。在 `main` 修改工作流也会触发验证构建。重建已有版本时，在 Actions 选择 `main` 上的工作流，点击 Run workflow，在 `tag` 输入完整标签（例如 `v2.0.0`）。以每个任务中 `git rev-parse HEAD` 的结果核对源码提交。
 
-```powershell
-$ReleaseTag = 'v1.2.1'
-$ReleaseWorkspace = Read-Host '输入发布工作区的绝对路径'
-git worktree add --detach $ReleaseWorkspace $ReleaseTag
-if ($LASTEXITCODE -ne 0) { throw '创建发布工作区失败' }
-& (Join-Path $ReleaseWorkspace 'scripts/build.ps1')
-```
+- `windows-2025`：Windows x64 原生构建 NSIS，检查应用的 PE 架构，上传一个 EXE。
+- `macos-15`：Apple Silicon 原生构建 arm64 DMG 和更新包。
+- `macos-15-intel`：Intel Mac 原生构建 x64 DMG 和更新包。
 
-- **Windows x64**：按[开发与维护](https://github.com/PubbleUp/CodexSkin/blob/main/docs/DEVELOPMENT.md)准备工具链。正式发布的安装包命名为 `CodexSkin-<版本>-windows-x64-setup.exe`。当前构建和签名脚本仍使用带时间戳的文件名，发版前需同步调整两处脚本。确认使用本次构建生成的安装包，核对安装后显示的版本并做启动检查。
-- **macOS**：推送 `v*` 标签会触发 [Codex Skin DMG 工作流](https://github.com/PubbleUp/CodexSkin/actions/workflows/macos.yml)。确认运行对应本次标签和 SHA，且 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 两项均成功。从同一运行下载两份构件，每份含一个 `.dmg` 和一个 `.app.tar.gz`。工作流只生成构件，Release 在浏览器中创建。
+确认三个任务全部成功后，从同一次运行下载三个构件。工作流只有读取权限，构建完成后另行签名和发布。
 
 把本次的 Windows EXE 和四个 macOS 文件汇总到同一目录。安装包和更新包保持原始文件名。发版前至少检查对应平台能安装和启动；如有平台只通过了构建或架构校验，在说明中写清验证范围。
 
