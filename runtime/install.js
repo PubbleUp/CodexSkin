@@ -31,6 +31,9 @@ html[data-cskin-skin] [data-markdown-table] :is([class*="overflow-x"],[data-scro
 html[data-cskin-skin] main:is(.main-surface,[data-app-shell-main-surface],[class*="_MainContentSurface_"])::before,main>video[data-cskin-media],html[data-cskin-art-wide=true] body::before{filter:blur(${blur}px)!important;transform:scale(${scale})!important;transform-origin:${x}% ${y}%!important}
 html[data-cskin-art-wide=true] body{isolation:isolate!important;background-image:none!important}
  html[data-cskin-art-wide=true] body::before{pointer-events:none!important;content:""!important;position:fixed!important;inset:0!important;z-index:-1!important;background:var(--cskin-skin-art) var(--cskin-ds-art-position) / var(--cskin-ds-art-size,cover) var(--cskin-ds-art-repeat,no-repeat)!important}
+/* Codex makes this body child opaque on macOS when the window loses focus.
+   Keep it below the wallpaper within body's isolated stacking context. */
+html[data-cskin-skin=active][data-cskin-art-wide=true] body > .macos-window-backdrop{z-index:-2!important}
 html[data-cskin-skin] :is(#codex-dream-skin-chrome,#codex-dream-skin-companion,[data-codex-plus-ext="dream-skin-video"]){display:none!important}
 main[data-cskin-video-host]::before{background-image:none!important}
 main>video[data-cskin-media]{pointer-events:none!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;z-index:-1!important;object-fit:cover!important;object-position:${x}% ${y}%!important;opacity:${n(theme.userTransparency,30,0,100)/100}!important}
