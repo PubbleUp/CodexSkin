@@ -391,14 +391,19 @@ test("wide wallpaper stays visible above an opaque desktop window background", a
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   await page.setContent(`<!doctype html><style>
     html { background: #eee } body { margin: 0; height: 100vh }
-  </style><main class="main-surface" style="height:100%"></main>`);
+    .macos-window-backdrop { position: fixed; inset: 0; z-index: -1; background: #eee; opacity: 0 }
+  </style><main class="main-surface" style="height:100%"></main><div class="macos-window-backdrop"></div>`);
   const theme = { art: { taskMode: "full" }, userTransparency: 44 };
   await page.evaluate(
     script + "(..." + JSON.stringify([theme, img, read("base.css"), "", "wall"]) + ")",
   );
   await page.waitForSelector('html[data-cskin-art-ready="true"]');
+  const backdrop = page.locator(".macos-window-backdrop");
+  const focused = await page.screenshot({ animations: "disabled" });
+  await backdrop.evaluate((el) => { el.style.opacity = "1"; });
   // The URL can decode correctly even if a solid surface hides every pixel.
   const screenshot = await page.screenshot({ animations: "disabled" });
+  assert.ok(focused.equals(screenshot), "the native backdrop must stay beneath the wallpaper when opaque");
   const contrast = await page.evaluate(async (data) => {
     const image = new Image();
     image.src = data;
@@ -410,6 +415,8 @@ test("wide wallpaper stays visible above an opaque desktop window background", a
     return Math.max(...red) - Math.min(...red);
   }, "data:image/png;base64," + screenshot.toString("base64"));
   assert.ok(contrast > 20, `wallpaper contrast: ${contrast}`);
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.equal(await backdrop.evaluate((el) => getComputedStyle(el).zIndex), "-1");
 });
 
 test("summary colors cover the whole dock and its title without tinting other panels", async (t) => {
