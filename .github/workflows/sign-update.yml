@@ -1,0 +1,76 @@
+name: Codex Skin Sign Updates
+on:
+  workflow_run:
+    workflows: ['Codex Skin Native Builds']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Native Builds tag run ID
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sign:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Check native build, release tag and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          sha=$(git rev-parse "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --exit-code "$sha" HEAD -- .github/workflows/native.yml package.json package-lock.json src-tauri/tauri.conf.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" --arg tag "$tag" '
+              .head_repository.full_name == $repo and .event == "push" and
+              .path == ".github/workflows/native.yml" and .conclusion == "success" and
+              .head_sha == $sha and .head_branch == $tag'
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RUN_ID }}
+          pattern: CodexSkin-*
+          merge-multiple: true
+          path: dist-release
+      - name: Sign updates and verify with bundled public key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/sign-update.mjs "dist-release/CodexSkin-$VERSION-windows-x64-setup.exe"
+      - name: Check release hashes
+        working-directory: dist-release
+        run: sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: CodexSkin-${{ env.VERSION }}-signed
+          if-no-files-found: error
+          path: |
+            dist-release/latest.json
+            dist-release/SHA256SUMS.txt
