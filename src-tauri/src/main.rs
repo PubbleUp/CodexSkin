@@ -73,6 +73,7 @@ struct Prefs {
     profile: LocalProfile,
     enabled: bool,
     session_delete: bool,
+    session_delete_shortcut: String,
     chat_center: bool,
     chat_width: u16,
     follow: bool,
@@ -102,6 +103,7 @@ impl Default for Prefs {
         Self {
             enabled: false,
             session_delete: false,
+            session_delete_shortcut: "Delete".into(),
             profile: LocalProfile::default(),
             chat_center: false,
             chat_width: 1400,
@@ -118,6 +120,18 @@ impl Default for Prefs {
         }
     }
 }
+#[test]
+fn session_delete_preferences_round_trip() {
+    let mut prefs: Prefs = serde_json::from_str(r#"{"session_delete":true}"#).unwrap();
+    assert_eq!(prefs.session_delete_shortcut, "Delete");
+    prefs.session_delete_shortcut = "Ctrl+Shift+D".into();
+    prefs.session_delete = false;
+    let saved = serde_json::to_vec_pretty(&prefs).unwrap();
+    let restored: Prefs = serde_json::from_slice(&saved).unwrap();
+    assert!(!restored.session_delete);
+    assert_eq!(restored.session_delete_shortcut, "Ctrl+Shift+D");
+}
+
 impl Prefs {
     fn current(&self, dark: bool) -> &str {
         if !self.follow {
@@ -755,5 +769,56 @@ fn roundtrip() -> anyhow::Result<()> {
             assert_eq!(copy.config.extra_fields["wall"]["scale"], 128)
         }
     }
+    Ok(())
+}
+
+#[test]
+fn gif_wallpapers_survive_import_and_resave() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let skins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../custom-skins");
+    for name in ["Midnight-Lab", "White-Lab"] {
+        let base = skins.join(name).join(name);
+        let gif = base.with_extension("gif");
+        let original = std::fs::read(&gif)?;
+        let preview =
+            dream_skin::prepare_dream_skin_image_for_directory(&gif, dir.path(), "preview")?;
+        assert!(
+            std::fs::read(&preview)? == original,
+            "{name}: preview changed"
+        );
+
+        let imported = packages::import(dir.path(), &base.with_extension("cskin"))?;
+        let load = |id: &str| -> anyhow::Result<_> {
+            let draft = library::load_stored_dream_skin_theme(dir.path(), id)?;
+            assert!(draft.image_path.ends_with("image.gif"));
+            assert!(
+                std::fs::read(&draft.image_path)? == original,
+                "{name}: GIF changed"
+            );
+            assert!(media(&draft.image_path)?.starts_with(concat!("data:", "image/gif;base64,")));
+            Ok(draft)
+        };
+        let mut draft = load(&imported.id)?;
+        draft.config.name.push_str(" edited");
+        library::save_dream_skin_theme(dir.path(), &draft)?;
+        let mut copy = load(&imported.id)?;
+        copy.config.id = fresh();
+        library::save_dream_skin_theme(dir.path(), &copy)?;
+        load(&copy.config.id)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn gif_import_rejects_invalid_and_oversized_files() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source.GIF");
+    let prepare =
+        || dream_skin::prepare_dream_skin_image_for_directory(&source, dir.path(), "preview");
+    std::fs::write(&source, b"GIF89a")?;
+    assert!(prepare().is_err());
+    std::fs::File::create(&source)?.set_len(dream_skin::DREAM_SKIN_PREPARED_LIMIT + 1)?;
+    assert!(prepare().unwrap_err().to_string().contains("16 MiB"));
+    assert!(!dir.path().join("preview.gif").exists());
     Ok(())
 }
