@@ -560,9 +560,57 @@ test("wallpaper layouts work on the wide and conversation surfaces", async (t) =
     assert.deepEqual(await wallpaper("main"), [true, size, "no-repeat", "50% 50%"]);
   }
   await mount("tile");
+  assert.equal(await page.locator("main").evaluate(el => getComputedStyle(el, "::after").content), "none");
   assert.deepEqual(await wallpaper("main"), [true, "auto", "repeat", "0% 0%"]);
   await mount("tile", img);
   assert.deepEqual(await wallpaper("body"), [true, "auto", "repeat", "0% 0%"]);
+  await mount("contain", img);
+  await mount("cover", img);
+  assert.equal(await page.locator("body").evaluate(el => getComputedStyle(el, "::after").content), "none");
   await mount();
   assert.deepEqual((await wallpaper("main")).slice(0, 3), [true, "cover", "no-repeat"]);
+});
+
+test("fitted wallpaper blurs the exposed bands while keeping the original sharp", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 480, height: 360 } });
+  await page.setContent(`<!doctype html><style>body { margin: 0 } main { height: 100vh }</style>
+    <main class="main-surface"></main><div class="macos-window-backdrop" style="position:fixed;inset:0;z-index:-1;background:white"></div>`);
+  for (const wide of [false, true]) {
+    const source = await page.evaluate((wide) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = wide ? 240 : 120;
+      canvas.height = wide ? 120 : 240;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "red";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "blue";
+      ctx.fillRect(wide ? 120 : 0, wide ? 0 : 120, 240, 240);
+      return canvas.toDataURL();
+    }, wide);
+    for (const layout of ["contain", "center"]) {
+      const theme = { art: { taskMode: "full" }, wall: { layout }, userTransparency: 100 };
+      const args = [theme, source, read("base.css"), "", layout];
+      await page.evaluate(`${script}(...${JSON.stringify(args)})`);
+      await page.waitForSelector('html[data-cskin-art-ready="true"]', { state: "attached", timeout: 5000 });
+      const shot = await page.screenshot({ animations: "disabled" });
+      const [edge, left, right] = await page.evaluate(async ({ data, wide }) => {
+        const image = new Image();
+        image.src = data;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const pixel = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+        return wide ? [pixel(240, 4), pixel(236, 180), pixel(244, 180)]
+          : [pixel(4, 180), pixel(240, 176), pixel(240, 184)];
+      }, { wide, data: "data:image/png;base64," + shot.toString("base64") });
+      const label = (wide ? "wide " : "portrait ") + layout;
+      assert.ok(Math.min(edge[0], edge[2]) > edge[1] + 45, label + " edge: " + edge);
+      assert.ok(left[0] > left[2] + 90 && right[2] > right[0] + 90, label + " center: " + [left, right]);
+    }
+  }
 });

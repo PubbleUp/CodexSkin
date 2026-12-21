@@ -334,6 +334,29 @@ html[data-cskin-skin="active"]:is([data-cskin-art-wide="true"], [data-cskin-art-
   background-size: 100% 100%, 100% 100%, var(--cskin-ds-art-size, cover);
 }
 
+/* Only fitted and original-size images get a second, blurred copy. Extend it
+   by three blur radii so the edges stay opaque inside the clipped surface. */
+html[data-cskin-skin="active"][data-cskin-art-wide="true"] body::after,
+html[data-cskin-skin="active"][data-cskin-art-wide="false"]:not([data-cskin-task-mode="off"])
+  main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"]):not(:has([role="main"]))::after,
+html[data-cskin-skin="active"][data-cskin-art-wide="false"]:not(:has(main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"])))
+  :is([data-cskin-ds-part="main"], :not(:has([data-cskin-ds-part="main"])) > [data-cskin-ds-part="home"])::after {
+  content: var(--cskin-fill-content, none);
+  position: absolute;
+  inset: -72px;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--cskin-skin-art) var(--cskin-ds-art-position) / cover no-repeat;
+  filter: blur(24px);
+}
+
+html[data-cskin-skin="active"][data-cskin-art-wide="false"][data-cskin-task-mode="banner"]
+  main:is(.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"]):not(:has([role="main"]))::after {
+  bottom: auto;
+  height: calc(clamp(280px, 46vh, 520px) + 144px);
+  clip-path: inset(72px);
+}
+
 /* Studio's full mode keeps the task artwork at normal strength with only the
    baseline readability veil. Ambient mode deliberately uses the heavier task
    fade/shade below, while off removes the artwork entirely. */
@@ -712,8 +735,22 @@ html[data-cskin-skin="active"] [role="main"]:has([data-testid="home-icon"]) > di
   background-image: var(--cskin-skin-art) !important;
   background-repeat: var(--cskin-ds-art-repeat, no-repeat) !important;
   background-position: var(--cskin-ds-art-position) !important;
-  background-size: var(--cskin-ds-art-size, cover) !important;
+  background-size: var(--cskin-fill-size, var(--cskin-ds-art-size, cover)) !important;
   box-shadow: 0 16px 38px rgb(var(--cskin-ds-bg-rgb) / .30) !important;
+}
+
+/* The home card already uses ::before for its text scrim. Blur the cover
+   image behind ::after and paint the fitted image below the scrim. */
+html[data-cskin-skin="active"][data-cskin-art-wide="false"] [role="main"]:has([data-testid="home-icon"]) > div:first-child:not(:where([class~="group/home-composer-layout"])) > div:first-child > div:first-child::after {
+  content: var(--cskin-fill-content, none);
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  background: var(--cskin-skin-art) var(--cskin-ds-art-position) / var(--cskin-ds-art-size, cover) no-repeat;
 }
 
 html[data-cskin-skin="active"] [role="main"]:has([data-testid="home-icon"]) > div:first-child:not(:where([class~="group/home-composer-layout"])) > div:first-child > div:first-child::before {

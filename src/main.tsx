@@ -239,7 +239,10 @@ function WallpaperFields({ theme, src, edit }: { theme: Dict; src: string; edit:
   const origin = !video && layout === "tile" ? 0 : 50;
   return (
     <>
-      <Row title="背景图片布局" desc={video ? "仅适用于图片壁纸" : undefined}>
+      <Row
+        title="背景图片布局"
+        desc={video ? "仅适用于图片壁纸" : "适应和居中时，用模糊壁纸填补空白"}
+      >
         <select
           aria-label="背景图片布局"
           disabled={video}
@@ -508,6 +511,7 @@ function Preview({
   const layout = wallpaperLayout(w.layout);
   const origin = !video && layout === "tile" ? 0 : 50;
   const position = `${w.x ?? origin}% ${w.y ?? origin}%`;
+  const backgroundImage = !video && src ? `url(${JSON.stringify(src)})` : undefined;
   const style = {
     filter: `blur(${(w.blur || 0) / 3}px)`,
     transform: `scale(${(w.scale || 100) / 100})`,
@@ -518,6 +522,13 @@ function Preview({
       className="preview"
       style={{ color: c.text, background: c.background }}
     >
+      {backgroundImage && (layout === "contain" || layout === "center") && (
+        <span
+          className="preview-wallpaper-fill"
+          aria-hidden="true"
+          style={{ backgroundImage, backgroundPosition: position }}
+        />
+      )}
       {video ? (
         <video src={src} muted autoPlay loop style={{ ...style, objectPosition: position }} />
       ) : (
@@ -527,7 +538,7 @@ function Preview({
             aria-hidden="true"
             style={{
               ...style,
-              backgroundImage: `url(${JSON.stringify(src)})`,
+              backgroundImage,
               backgroundSize: wallpaperLayouts[layout].size,
               backgroundPosition: position,
               backgroundRepeat: layout === "tile" ? "repeat" : "no-repeat",
