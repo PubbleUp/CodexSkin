@@ -521,6 +521,36 @@ test("conversation navigation colors retain native marker motion and isolate the
   assert.equal(await css("#saved", "color"), "rgb(24, 164, 86)");
   assert.equal(await css("#popup", "backgroundColor"), "rgba(0, 0, 0, 0)");
   assert.equal(await css("#unrelated", "color"), "rgb(255, 0, 0)");
+  // Reproduce Codex++ shifting a Radix popover across the rail, both before and after a side flip.
+  await page.addStyleTag({ content: `
+    html[data-codex-plus-activity-overlay-right="true"] [data-radix-popper-content-wrapper]:has([data-thread-user-message-navigation-tooltip-preview]) {
+      translate:calc(-100% - 8px) !important;
+    }` });
+  await page.evaluate(() => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-radix-popper-content-wrapper', '');
+    wrapper.style.cssText = 'position:fixed;left:0;top:0;width:320px';
+    document.body.append(wrapper);
+    wrapper.append(document.querySelector('#popup'));
+    document.documentElement.dataset.codexPlusActivityOverlayRight = 'true';
+  });
+  for (const [side, width, inset] of [['left', 36, 30], ['right', 36, 380], ['right', 42, 420], ['left', 42, 30]]) {
+    const gap = await page.evaluate(([side, width, inset]) => {
+      const rail = document.querySelector('#rail');
+      rail.style.right = `${inset}px`;
+      rail.querySelectorAll('button').forEach(el => el.style.width = `${width}px`);
+      const rect = rail.getBoundingClientRect();
+      const popup = document.querySelector('#popup');
+      popup.dataset.side = side;
+      const wrapper = popup.parentElement;
+      wrapper.style.setProperty('--radix-popper-anchor-width', `${rect.width}px`);
+      wrapper.style.transform = `translate(${side === 'right' ? rect.right : rect.left - wrapper.offsetWidth}px, 50px)`;
+      return rect.left - document.querySelector('#preview').getBoundingClientRect().right;
+    }, [side, width, inset]);
+    assert.equal(gap, 8, `preview gap with ${side} placement and ${width}px rail`);
+  }
+  await page.evaluate(() => delete document.documentElement.dataset.codexPlusActivityOverlayRight);
+  assert.equal(await css('[data-radix-popper-content-wrapper]', 'translate'), 'none');
   await page.evaluate(() => window.__skinLease.stop());
   assert.equal(await css("#normal span", "opacity"), "0.4");
   assert.equal(await css("#preview", "backgroundColor"), "rgb(51, 51, 51)");
