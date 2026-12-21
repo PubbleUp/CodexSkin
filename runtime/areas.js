@@ -52,9 +52,15 @@
     const fill = areaBackground(colors,transparency,'railPreviewBg','var(--cskin-ds-panel-2)') || 'var(--cskin-ds-panel-2)';
     const text = codexPlusSkinAreaColor(colors.railPreviewText) || 'var(--cskin-ds-text)';
     const border = areaBackground(colors,transparency,'railPreviewBorder','var(--cskin-ds-line)') || 'var(--cskin-ds-line)';
+    // Codex++ shifts both placements by one card width when its right overlay is enabled.
+    // Radix already places left-facing cards at the rail's left edge.
+    const wrapper = 'html[data-cskin-skin="active"][data-codex-plus-activity-overlay-right="true"] [data-radix-popper-content-wrapper]';
+    const popup = '[role="dialog"] > [data-thread-user-message-navigation-tooltip-preview]';
     // Native markers paint their pseudo-elements using currentColor. Their
     // length, scrub animation and bookmark dot stay owned by Codex.
     return `
+${wrapper}:has(> [data-side="left"]${popup}){translate:-8px 0!important}
+${wrapper}:has(> [data-side="right"]${popup}){translate:calc(-100% - var(--radix-popper-anchor-width, 36px) - 8px) 0!important}
 ${marker}{color:${normal}!important;opacity:1!important}
 ${rail}:where(:not(:hover):not(:has([data-scrub-target]))) ${item}[aria-current="true"] > span{color:${active}!important}
 ${marker}[data-bookmarked]{color:${bookmark}!important}

@@ -42,6 +42,7 @@ import {
   CloudDownload,
   PanelLeft,
 } from "lucide-react";
+import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
 type Dict = Record<string, any>;
 type Theme = { id: string; name: string; builtin: boolean; appearance: string };
@@ -239,7 +240,10 @@ function WallpaperFields({ theme, src, edit }: { theme: Dict; src: string; edit:
   const origin = !video && layout === "tile" ? 0 : 50;
   return (
     <>
-      <Row title="背景图片布局" desc={video ? "仅适用于图片壁纸" : undefined}>
+      <Row
+        title="背景图片布局"
+        desc={video ? "仅适用于图片壁纸" : "适应和居中时，用模糊壁纸填补空白"}
+      >
         <select
           aria-label="背景图片布局"
           disabled={video}
@@ -508,6 +512,7 @@ function Preview({
   const layout = wallpaperLayout(w.layout);
   const origin = !video && layout === "tile" ? 0 : 50;
   const position = `${w.x ?? origin}% ${w.y ?? origin}%`;
+  const backgroundImage = !video && src ? `url(${JSON.stringify(src)})` : undefined;
   const style = {
     filter: `blur(${(w.blur || 0) / 3}px)`,
     transform: `scale(${(w.scale || 100) / 100})`,
@@ -518,6 +523,13 @@ function Preview({
       className="preview"
       style={{ color: c.text, background: c.background }}
     >
+      {backgroundImage && (layout === "contain" || layout === "center") && (
+        <span
+          className="preview-wallpaper-fill"
+          aria-hidden="true"
+          style={{ backgroundImage, backgroundPosition: position }}
+        />
+      )}
       {video ? (
         <video src={src} muted autoPlay loop style={{ ...style, objectPosition: position }} />
       ) : (
@@ -527,7 +539,7 @@ function Preview({
             aria-hidden="true"
             style={{
               ...style,
-              backgroundImage: `url(${JSON.stringify(src)})`,
+              backgroundImage,
               backgroundSize: wallpaperLayouts[layout].size,
               backgroundPosition: position,
               backgroundRepeat: layout === "tile" ? "repeat" : "no-repeat",
@@ -2246,17 +2258,22 @@ function App() {
                   set={(session_delete) => settings({ session_delete }, true)}
                 />
               </div>
-              <small>
-                在 Codex 侧栏悬停会话时显示删除按钮。同一会话优先使用 Codex Skin 的入口，永久删除前由 Codex 确认。
-              </small>
+              <small>单击侧栏会话标题，或用键盘聚焦会话后，按快捷键打开删除确认。</small>
               {p.session_delete && (
-                <small role="status">
-                  {status.deleteWindows
-                    ? `已接管 ${status.deleteRows ?? 0} 条会话。也可以聚焦会话后按 Delete。`
-                    : status.total
-                      ? "等待 Codex 加载受支持的原生删除功能。"
-                      : "等待连接 Codex 窗口。"}
-                </small>
+                <>
+                  <DeleteShortcut
+                    value={p.session_delete_shortcut || "Delete"}
+                    save={(session_delete_shortcut) => settings({ session_delete_shortcut }, true)}
+                  />
+                  <small>永久删除前将由 Codex 弹出确认窗口。</small>
+                  <small role="status">
+                    {status.deleteWindows
+                      ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
+                      : status.total
+                        ? "等待 Codex 加载受支持的原生删除功能。"
+                        : "等待连接 Codex 窗口。"}
+                  </small>
+                </>
               )}
             </section>
           </div>
@@ -2387,6 +2404,58 @@ import { TrayPopup } from "./TrayPopup";
 createRoot(document.getElementById("root")!).render(
   location.search.includes("tray=1") ? <TrayPopup /> : <App />,
 );
+
+function DeleteShortcut({ value, save }: { value: string; save: (key: string) => Promise<void> }) {
+  const [recording, record] = use(false);
+  const [saving, setSaving] = use(false);
+  useEffect(() => {
+    if (!recording) return;
+    const cancel = () => record(false);
+    window.addEventListener("blur", cancel);
+    return () => window.removeEventListener("blur", cancel);
+  }, [recording]);
+
+  async function bind(next: string) {
+    record(false);
+    if (next === value) return;
+    setSaving(true);
+    try {
+      await save(next);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <div className="ext-shortcut">
+      <span>删除快捷键</span>
+      <button
+        type="button"
+        aria-label="录制删除快捷键"
+        aria-pressed={recording}
+        disabled={saving}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          record(true);
+        }}
+        onBlur={() => record(false)}
+        onKeyDown={(event) => {
+          if (!recording) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat || event.nativeEvent.isComposing) return;
+          if (event.key === "Escape") return record(false);
+          const next = shortcutFromEvent(event.nativeEvent);
+          if (next) void bind(next);
+        }}
+      >
+        {recording ? "请按下快捷键…" : value.split("+").join(" + ")}
+      </button>
+      <button type="button" className="link" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
+        恢复默认
+      </button>
+    </div>
+  );
+}
 
 function ChatLayoutEditor({
   width,
