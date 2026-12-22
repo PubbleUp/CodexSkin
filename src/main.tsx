@@ -1,6 +1,11 @@
 import packageInfo from "../package.json";
 import { getPalette } from "./palette.js";
-import React, { useState as use, useEffect, useRef } from "react";
+import React, {
+  useState as use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -32,6 +37,10 @@ import {
   ImagePlus,
   Download,
   Copy,
+  Ellipsis,
+  FileArchive,
+  HardDriveDownload,
+  X,
   Trash2,
   Plus,
   ArrowUp,
@@ -726,7 +735,106 @@ function EditorTools({
     </>
   );
 }
+function ThemeMenu({
+  name,
+  children,
+}: {
+  name: string;
+  children: React.ReactNode;
+}) {
+  const [shown, show] = use(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  function close() {
+    show(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const button = trigger.current!,
+      panel = menu.current!;
+    const rect = button.getBoundingClientRect();
+    const below = innerHeight - rect.bottom - 14;
+    const above = rect.top - 14;
+    const up = below < panel.offsetHeight && above > below;
+    panel.style.maxHeight = `${up ? above : below}px`;
+    panel.style.top = `${up ? rect.top - panel.offsetHeight - 6 : rect.bottom + 6}px`;
+    panel.style.left = `${Math.max(8, rect.right - panel.offsetWidth)}px`;
+    panel.querySelector("button")?.focus({ preventScroll: true });
+    function dismiss(event: Event) {
+      const target = event.target as Node;
+      if (!button.contains(target) && !panel.contains(target)) show(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [shown]);
+  return (
+    <>
+      <button
+        ref={trigger}
+        className="icon-button theme-more"
+        title="更多操作"
+        aria-label={`${name}的更多操作`}
+        aria-haspopup="menu"
+        aria-expanded={shown}
+        onClick={() => show(!shown)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            show(true);
+          }
+        }}
+      >
+        <Ellipsis />
+      </button>
+      {shown && (
+        <div
+          ref={menu}
+          className="theme-menu"
+          role="menu"
+          aria-label={name}
+          onClick={(e) => {
+            if ((e.target as Element).closest("button")) close();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" || e.key === "Tab") {
+              if (e.key === "Escape") e.preventDefault();
+              close();
+              return;
+            }
+            const items = Array.from(
+              e.currentTarget.querySelectorAll("button"),
+            );
+            const i = items.indexOf(e.target as HTMLButtonElement);
+            const next: Record<string, number> = {
+              ArrowDown: (i + 1) % items.length,
+              ArrowUp: (i + items.length - 1) % items.length,
+              Home: 0,
+              End: items.length - 1,
+            };
+            if (Object.hasOwn(next, e.key)) {
+              e.preventDefault();
+              items[next[e.key]].focus();
+            }
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </>
+  );
+}
+
 function App() {
+  const searchInput = useRef<HTMLInputElement>(null);
   const [m, model] = use<Model>(),
     [page, go] = use(0),
     [status, report] = use<Dict>({}),
@@ -1455,6 +1563,14 @@ function App() {
       )}
     </div>
   );
+  const visibleThemes =
+    page === 1
+      ? themes.filter(
+          (t) =>
+            t.name.toLowerCase().includes(query.toLowerCase()) &&
+            (category === "全部" || t.builtin === (category === "内置")),
+        )
+      : [];
   const actions = (
     <div className="actions">
       <button onClick={() => choose(true)} className="primary">
@@ -1503,11 +1619,13 @@ function App() {
       </nav>
       <main
         className={
-          page === 2
-            ? "editor-page"
-            : page === 3 || page === 4
-              ? "catalog-page"
-              : undefined
+          page === 1
+            ? "themes-page"
+            : page === 2
+              ? "editor-page"
+              : page === 3 || page === 4
+                ? "catalog-page"
+                : undefined
         }
       >
         <header>
@@ -1577,8 +1695,8 @@ function App() {
                 查看全部 <ChevronRight />
               </button>
             </div>
-            <div className="grid">
-              {themes.slice(0, 3).map((t) => (
+            <div className="grid home-themes">
+              {themes.slice(0, 7).map((t) => (
                 <button
                   className="tile"
                   key={t.id}
@@ -1586,7 +1704,7 @@ function App() {
                 >
                   <Art id={t.id} rev={rev} />
                   <b>
-                    {t.name}
+                    <span title={t.name}>{t.name}</span>
                     {t.id === active && <Check />}
                   </b>
                 </button>
@@ -1600,54 +1718,86 @@ function App() {
         )}
         {page === 1 && (
           <>
-            <div className="actions">
-              {["全部", "内置", "自定义"].map((v) => (
-                <button
-                  className={category === v ? "selected" : ""}
-                  key={v}
-                  onClick={() => filter(v)}
-                >
-                  {v}
-                </button>
-              ))}
-              <input
-                placeholder="搜索我的主题"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
+            <div className="theme-toolbar">
+              <div className="tabs" role="group" aria-label="主题来源">
+                {["全部", "内置", "自定义"].map((v) => (
+                  <button
+                    aria-pressed={category === v}
+                    className={category === v ? "selected" : ""}
+                    key={v}
+                    onClick={() => filter(v)}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+              <div className="theme-search">
+                <Search />
+                <input
+                  ref={searchInput}
+                  aria-label="搜索我的主题"
+                  placeholder="搜索我的主题"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+                {query && (
+                  <button
+                    className="icon-button"
+                    title="清空搜索"
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      search("");
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    <X />
+                  </button>
+                )}
+              </div>
             </div>
+            {!visibleThemes.length && (
+              <div className="theme-empty" role="status">
+                <Search />
+                {query ? "未找到匹配的主题" : "暂无主题"}
+              </div>
+            )}
             <div className="grid">
-              {themes
-                .filter(
-                  (t) =>
-                    t.name.toLowerCase().includes(query.toLowerCase()) &&
-                    (category === "全部" ||
-                      t.builtin === (category === "内置")),
-                )
-                .map((t) => (
-                  <section className="card" key={t.id}>
-                    <button className="cover" onClick={() => openEditor(t.id)}>
-                      <Art id={t.id} rev={rev} />
-                    </button>
-                    <div>
-                      <b>
-                        {t.name} {t.id === active && "✓"}
-                      </b>
-                      <small>
-                        {t.builtin ? "内置" : "自定义"} ·{" "}
-                        {t.appearance === "light"
-                          ? "浅色"
-                          : t.appearance === "dark"
-                            ? "深色"
-                            : "自动"}
-                      </small>
-                      <div className="actions">
-                        <button className="primary" onClick={() => apply(t.id)}>
-                          应用
-                        </button>
-                        <button onClick={() => openEditor(t.id)}>编辑</button>
+              {visibleThemes.map((t) => (
+                <section className="card" key={t.id}>
+                  <button
+                    className="cover"
+                    aria-label={`编辑${t.name}`}
+                    onClick={() => openEditor(t.id)}
+                  >
+                    <Art id={t.id} rev={rev} />
+                  </button>
+                  <div>
+                    <div className="row">
+                      <b title={t.name}>{t.name}</b>
+                      {t.id === active && p.enabled && (
+                        <span className="theme-current">
+                          <Check />
+                          使用中
+                        </span>
+                      )}
+                    </div>
+                    <small>
+                      {t.builtin ? "内置" : "自定义"} ·{" "}
+                      {t.appearance === "light"
+                        ? "浅色"
+                        : t.appearance === "dark"
+                          ? "深色"
+                          : "自动"}
+                    </small>
+                    <div className="actions">
+                      <button className="accent" onClick={() => apply(t.id)}>
+                        应用
+                      </button>
+                      <button onClick={() => openEditor(t.id)}>编辑</button>
+                      <ThemeMenu name={t.name}>
                         <button
-                          title="复制"
+                          role="menuitem"
+                          tabIndex={-1}
                           onClick={async () =>
                             persist(true, false, {
                               ...(await api("load", { id: t.id })),
@@ -1656,37 +1806,49 @@ function App() {
                           }
                         >
                           <Copy />
+                          复制主题
+                        </button>
+                        <hr />
+                        <button
+                          role="menuitem"
+                          tabIndex={-1}
+                          onClick={() => exportFile(t.id, true)}
+                        >
+                          <HardDriveDownload />
+                          完整备份<span>.cskin</span>
+                        </button>
+                        <button
+                          role="menuitem"
+                          tabIndex={-1}
+                          onClick={() => exportFile(t.id, false)}
+                        >
+                          <FileArchive />
+                          导出 ZIP<span>.zip</span>
                         </button>
                         {!t.builtin && (
-                          <button
-                            title="删除"
-                            onClick={async () => {
-                              if (await confirm("删除「" + t.name + "」？")) {
-                                await api("delete", { id: t.id });
-                                await reload();
-                              }
-                            }}
-                          >
-                            <Trash2 />
-                          </button>
+                          <>
+                            <hr />
+                            <button
+                              role="menuitem"
+                              tabIndex={-1}
+                              className="theme-delete"
+                              onClick={async () => {
+                                if (await confirm("删除「" + t.name + "」？")) {
+                                  await api("delete", { id: t.id });
+                                  await reload();
+                                }
+                              }}
+                            >
+                              <Trash2 />
+                              删除主题
+                            </button>
+                          </>
                         )}
-                      </div>
-                      <button
-                        className="link"
-                        onClick={() => exportFile(t.id, true)}
-                      >
-                        完整备份
-                      </button>
-                      　
-                      <button
-                        className="link"
-                        onClick={() => exportFile(t.id, false)}
-                      >
-                        导出 ZIP
-                      </button>
+                      </ThemeMenu>
                     </div>
-                  </section>
-                ))}
+                  </div>
+                </section>
+              ))}
             </div>
           </>
         )}

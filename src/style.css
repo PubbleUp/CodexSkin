@@ -352,25 +352,38 @@ b {
   grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
   margin-top: 16px;
 }
+.home-themes {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 12px;
+}
 .tile,
 .new {
   flex-direction: column;
   gap: 0;
   padding: 0;
-  min-height: 138px;
+  min-height: 110px;
+  border-radius: 8px;
 }
 .tile b {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 12px 15px;
+  padding: 8px 10px;
+  gap: 4px;
+}
+.tile b span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tile svg {
+  flex-shrink: 0;
   color: var(--green);
 }
-.tile .thumb {
-  height: 110px;
+.tile .thumb,
+.tile .movie {
+  height: 76px;
 }
 .new {
   border: 1px dashed var(--line);
@@ -405,11 +418,8 @@ b {
   padding: 15px;
 }
 .card .actions {
-  gap: 6px;
+  gap: var(--button-gap);
   margin: 12px 0;
-}
-.card .actions button {
-  padding: 6px 9px;
 }
 .card small {
   margin: 4px 0 10px;
@@ -420,6 +430,159 @@ b {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.themes-page h1 {
+  letter-spacing: 0;
+}
+.themes-page header,
+.themes-page header .actions,
+.theme-toolbar {
+  flex-wrap: wrap;
+}
+.theme-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.themes-page .tabs button {
+  width: 68px;
+}
+.theme-search {
+  display: flex;
+  align-items: center;
+  width: min(252px, 100%);
+  height: calc(var(--button-size) + 6px);
+  padding: 0 2px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--card);
+}
+.theme-search:focus-within {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.theme-search input {
+  flex: 1;
+  outline: none;
+  border: 0;
+  padding: 0 7px;
+  color: var(--ink);
+}
+.theme-search button {
+  border: 0;
+}
+.theme-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 90px 0;
+  color: var(--muted);
+}
+.theme-empty svg {
+  width: 30px;
+  height: 30px;
+}
+.themes-page .grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 234px), 1fr));
+  gap: 18px;
+  margin-top: 20px;
+}
+.themes-page .card {
+  min-width: 0;
+  border-radius: 8px;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.themes-page .card:hover,
+.themes-page .card:focus-within {
+  border-color: color-mix(in srgb, var(--line), var(--green) 32%);
+  box-shadow: 0 4px 14px #092c2010;
+}
+.themes-page .cover {
+  outline-offset: -3px;
+  border-bottom: 1px solid var(--line);
+}
+.themes-page .card > div {
+  padding: 12px 14px 14px;
+}
+.themes-page .card .row {
+  min-height: 24px;
+  padding: 0;
+  font-size: 15px;
+}
+.theme-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  color: var(--green);
+  background: var(--tint);
+  padding: 2px 7px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.theme-current svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.5;
+}
+.themes-page .card small {
+  margin: 2px 0 0;
+}
+.themes-page .card .actions {
+  margin: 14px 0 0;
+  gap: 8px;
+}
+.theme-more[aria-expanded="true"] {
+  background: var(--tint);
+  color: var(--green);
+  border-color: transparent;
+  font-weight: 600;
+}
+.theme-more {
+  margin-left: auto;
+}
+.theme-menu {
+  position: fixed;
+  z-index: 20;
+  overflow-y: auto;
+  width: 188px;
+  padding: 5px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow:
+    0 6px 24px #0002,
+    0 1px 4px #0001;
+}
+.theme-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 6px;
+}
+.theme-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+}
+.theme-menu button:focus-visible {
+  outline-offset: -2px;
+  background: var(--nav);
+}
+.theme-menu span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.theme-delete {
+  color: #c53737;
+}
+html[data-mode="dark"] .theme-delete {
+  color: #ff8888;
 }
 .tools {
   margin-bottom: 20px;
