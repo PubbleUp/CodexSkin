@@ -1,6 +1,6 @@
 # Codex Skin 发布流程
 
-**推送标签 → Actions 原生构建 → 本地签名 → 确认草稿 → 发布并验证**
+**推送标签 → Actions 原生构建 → Actions 签名 → 确认草稿 → 发布并验证**
 
 以下以 `2.0.1` 为例。命令在仓库根目录执行，发布时换成实际版本号。
 
@@ -34,9 +34,15 @@ git push origin v2.0.1
 
 表中省略了文件名前缀 `CodexSkin-2.0.1-`。
 
-## 3. 本地签名并核对附件
+## 3. 签名并核对附件
 
-Actions 只负责构建。使用与应用公钥匹配的更新私钥，替换下面的文件路径：
+推送版本标签后，三平台构建成功将自动触发 [Codex Skin Sign Updates](https://github.com/PubbleUp/CodexSkin/actions/workflows/sign-update.yml)。工作流仅在签名步骤读取仓库机密 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，并使用应用内置公钥验签。
+
+补签时选 **Run workflow** → `main`，在 `run_id` 填写原始标签构建页面地址中 `/runs/` 后的数字。只接受当前版本标签推送触发且成功的 Native Builds，标签提交须已合入 `main`。手动重建的包请使用下面的本地签名方式。
+
+确认三个平台均输出 `Verified`，下载 `CodexSkin-版本号-signed`，将 `latest.json` 和 `SHA256SUMS.txt` 解压到同一次原生构建的 5 个文件所在目录。
+
+如需本地签名，使用与应用公钥匹配的更新私钥：
 
 ```sh
 node scripts/sign-update.mjs /path/to/release/CodexSkin-2.0.1-windows-x64-setup.exe /path/to/updater.key

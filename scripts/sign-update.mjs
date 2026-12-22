@@ -11,9 +11,9 @@ const config = JSON.parse(
   readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"),
 );
 const [win, secret] = process.argv.slice(2);
-if (!win || !secret || version !== config.version)
+if (!win || (!secret && !process.env.TAURI_SIGNING_PRIVATE_KEY) || version !== config.version)
   throw Error(
-    "Expected matching versions and arguments: windows-installer signing-key",
+    "Expected matching versions and arguments: windows-installer [signing-key] or TAURI_SIGNING_PRIVATE_KEY",
   );
 const dir = resolve(win, ".."),
   name = basename(win);
@@ -54,8 +54,7 @@ for (const [target, file] of Object.entries({
       join(root, "node_modules/@tauri-apps/cli/tauri.js"),
       "signer",
       "sign",
-      "-f",
-      resolve(secret),
+      ...(secret ? ["-f", resolve(secret)] : []),
       "--app-version",
       version,
       asset,

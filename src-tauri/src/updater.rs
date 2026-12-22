@@ -25,6 +25,7 @@ fn valid_release(version: &str, url: &url::Url) -> bool {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => asset == "macos-arm64.app.tar.gz",
         ("macos", "x86_64") => asset == "macos-x64.app.tar.gz",
+        ("windows", "x86_64") if asset == "windows-x64-setup.exe" => true,
         ("windows", "x86_64") => asset
             .strip_prefix("windows-x64-setup-")
             .and_then(|s| s.strip_suffix(".exe"))
@@ -132,10 +133,31 @@ pub async fn install_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    #[test]
+    fn windows_installer_names_match_published_formats() {
+        let prefix =
+            "https://github.com/PubbleUp/CodexSkin/releases/download/v99.0.0/CodexSkin-99.0.0-";
+        let accepts =
+            |name: &str| valid_release("99.0.0", &format!("{prefix}{name}").parse().unwrap());
+        assert!(accepts("windows-x64-setup.exe"));
+        assert!(accepts("windows-x64-setup-20261220-021500.exe"));
+        for name in [
+            "windows-x64-setup-.exe",
+            "windows-x64-setup-20261220-02150x.exe",
+            "windows-x64-setup.exe.bak",
+            "windows-x64-setup.exe?download=1",
+            "windows-arm64-setup.exe",
+            "macos-x64.app.tar.gz",
+        ] {
+            assert!(!accepts(name), "{name}");
+        }
+    }
+
     #[test]
     fn source_version_and_platform_must_match() {
         let suffix = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("windows", "x86_64") => "windows-x64-setup-20261220-021500.exe",
+            ("windows", "x86_64") => "windows-x64-setup.exe",
             ("macos", "aarch64") => "macos-arm64.app.tar.gz",
             ("macos", "x86_64") => "macos-x64.app.tar.gz",
             _ => return,

@@ -24,15 +24,8 @@ html.popup #root {
   border: 0;
   background: none;
   padding: 0 12px;
-  min-height: 38px;
   justify-content: flex-start;
   width: 100%;
-  gap: 11px;
-  font-weight: 500;
-  font-size: 13px;
-  transition:
-    background 0.12s,
-    color 0.12s;
 }
 .tray-shell button:hover,
 .tray-shell button:focus-visible {
@@ -40,8 +33,6 @@ html.popup #root {
   color: var(--green);
 }
 .tray-shell button svg {
-  width: 17px;
-  height: 17px;
   color: var(--muted);
 }
 .tray-shell button:hover svg {
@@ -138,32 +129,12 @@ html[data-mode="dark"] .tray-shell .toggle.active {
   filter: brightness(0.9);
 }
 .tray-shell.context {
-  padding: 4px;
+  padding: 2px 4px;
   justify-content: center;
   border-radius: 12px;
 }
-.tray-shell.context button {
-  height: 30px;
-  min-height: 30px;
-  gap: 8px;
-  padding: 0 9px;
-  font-size: 12px;
-  border-radius: 6px;
-}
-.tray-shell.context button svg {
-  width: 14px;
-  height: 14px;
-}
 .tray-shell.context hr {
   margin: 2px 8px;
-}
-.tray-shell.quick button[role="switch"] {
-  padding: 0 10px;
-  gap: 10px;
-}
-.tray-shell.quick button[role="switch"] svg {
-  width: 16px;
-  height: 16px;
 }
 .tray-shell.quick button[role="switch"]:focus-visible {
   outline-offset: -2px;

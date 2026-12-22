@@ -50,6 +50,9 @@ async fn catalogs() {
 }
 
 mod connection;
+mod image_gateway;
+#[cfg(target_os = "macos")]
+mod mac_host;
 mod profile_sync;
 mod packages;
 use anyhow::{Context, bail, ensure};
@@ -82,6 +85,8 @@ struct Prefs {
     selected: String,
     port: u16,
     takeover: bool,
+    auto_restart: bool,
+    launch_host: bool,
     silent: bool,
     executable: String,
     appearance: String,
@@ -113,6 +118,8 @@ impl Default for Prefs {
             selected: "mist-day".into(),
             port: 9229,
             takeover: true,
+            auto_restart: false,
+            launch_host: false,
             silent: true,
             executable: String::new(),
             appearance: "auto".into(),
@@ -273,17 +280,9 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     ensure!(count > 0, "未发现兼容的主题");
     Ok(count)
 }
+#[cfg(not(target_os = "macos"))]
 fn launch(pref: &Prefs) -> anyhow::Result<()> {
     let mut exe = PathBuf::from(&pref.executable);
-    #[cfg(target_os = "macos")]
-    {
-        if exe.as_os_str().is_empty() {
-            exe = "/Applications/Codex.app".into()
-        }
-        if exe.ends_with("Codex.app") {
-            exe = exe.join("Contents/MacOS/Codex");
-        }
-    }
     #[cfg(windows)]
     if exe.as_os_str().is_empty() {
         use std::os::windows::process::CommandExt;
@@ -363,6 +362,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
+        "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
+            return image_gateway::action(app, state, action, v).await,
         "popup" => {
             let popup = app.state::<tray::Popup>();
             return Ok(
@@ -387,7 +388,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         "overview" => {
             return Ok(
-                json!({"themes":list(dir)?,"prefs":pref,"dark":system_dark(app),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
+                json!({"themes":list(dir)?,"prefs":pref,"dark":system_dark(app),"macHost":cfg!(target_os="macos"),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
             );
         }
         "check" | "apply" => {
@@ -551,8 +552,15 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             return Ok(json!(true));
         }
         "launch" if !state.isolated => {
-            launch(&pref)?;
-            return Ok(json!(true));
+            #[cfg(target_os = "macos")]
+            {
+                return mac_host::start(app, state, v["restartPid"].as_i64()).await;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                launch(&pref)?;
+                return Ok(json!(true));
+            }
         }
         "smoke" if state.isolated => {
             ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
@@ -637,6 +645,10 @@ fn quit(app: &AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         let s = a.state::<Store>();
+        #[cfg(target_os = "macos")]
+        {
+            s.monitor.lock().await.host.stopping = true;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(4), async {
             s.monitor.lock().await.sync(&a, &s, false, true).await
         })
@@ -719,8 +731,26 @@ fn main() {
  let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
+ image_gateway::init(app.handle());
  let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
- tauri::async_runtime::spawn(async move{let s=a.state::<Store>();loop{let report=s.monitor.lock().await.sync(&a,&s,false,false).await;let _=a.emit("status",report);tokio::select!{_=tokio::time::sleep(Duration::from_secs(5))=>{},_=s.wake.notified()=>{}}}});Ok(())
+ tauri::async_runtime::spawn(async move {
+     let state = a.state::<Store>();
+     #[cfg(target_os = "macos")]
+     let mut startup = true;
+     loop {
+         let mut monitor = state.monitor.lock().await;
+         #[cfg(target_os = "macos")]
+         let report = mac_host::poll(&a, &state, &mut monitor, std::mem::take(&mut startup)).await;
+         #[cfg(not(target_os = "macos"))]
+         let report = monitor.sync(&a, &state, false, false).await;
+         drop(monitor);
+         let _ = a.emit("status", report);
+         tokio::select! {
+             _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+             _ = state.wake.notified() => {}
+         }
+     }
+ });Ok(())
  })
  .on_window_event(|w,event|{
     match event {
@@ -737,6 +767,7 @@ fn main() {
  })
  .build(tauri::generate_context!()).expect("无法启动 Codex Skin")
  .run(|app,event|match event{
+    tauri::RunEvent::Exit => image_gateway::shutdown(app),
     tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
         api.prevent_exit();
         if let Some(w)=app.get_webview_window("main"){let _=w.hide();}
