@@ -27,12 +27,69 @@ pub(super) fn client() -> Result<Client> {
         .build()?)
 }
 
+#[derive(Debug)]
+struct ImageError {
+    status: StatusCode,
+    detail: &'static str,
+}
+
+impl std::fmt::Display for ImageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "图片服务返回 HTTP {}{}",
+            self.status.as_u16(),
+            self.detail
+        )
+    }
+}
+
+impl std::error::Error for ImageError {}
+
+// Providers can echo credentials and prompt text. Only expose known diagnostics.
+fn image_detail(body: &[u8]) -> &'static str {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return "";
+    };
+    let error = &value["error"];
+    match error["code"].as_str() {
+        Some("content_policy_violation") => {
+            return "，服务商返回 content_policy_violation（内容策略限制）";
+        }
+        Some("moderation_blocked") => return "，服务商返回 moderation_blocked（审核拦截）",
+        Some("insufficient_quota") => return "，图片服务额度不足",
+        Some("model_not_found") => return "，生图模型不可用",
+        Some("invalid_api_key") => return "，图片服务密钥无效",
+        _ => {}
+    }
+    match error["param"].as_str() {
+        Some("size") => "，请检查图片尺寸",
+        Some("quality") => "，请检查图片质量",
+        Some("background") => "，请检查背景模式",
+        Some("model") => "，请检查生图模型",
+        Some("prompt") => "，请检查提示词",
+        Some("n") => "，请检查图片数量",
+        Some("output_format") => "，请检查输出格式",
+        _ => "",
+    }
+}
+
 async fn read(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
-    ensure!(
-        response.status().is_success(),
-        "图片服务返回 HTTP {}",
-        response.status().as_u16()
-    );
+    let status = response.status();
+    if !status.is_success() {
+        let mut body = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if body.len() + chunk.len() > 8192 {
+                break;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        return Err(ImageError {
+            status,
+            detail: image_detail(&body),
+        }
+        .into());
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.context("读取图片响应失败")? {
         ensure!(bytes.len() + chunk.len() <= limit, "图片服务响应过大");
@@ -61,18 +118,52 @@ pub(super) async fn models(s: &Service) -> Result<Value> {
     ))
 }
 
-pub(super) async fn images(
-    http: &Client,
-    s: &Service,
-    path: &str,
-    mut payload: Value,
-) -> Result<Value> {
+pub(super) async fn test_image(service: &Service) -> Result<Value> {
+    images(
+        &client()?,
+        service,
+        "images/generations",
+        json!({
+            "prompt": "A simple green square on a white background",
+            "background": "opaque",
+            "size": "auto",
+            "quality": "auto"
+        }),
+    )
+    .await
+}
+
+async fn images(http: &Client, s: &Service, path: &str, mut payload: Value) -> Result<Value> {
     let cfg = &s.config;
     ensure!(payload["prompt"].is_string(), "缺少生图提示词");
     payload["model"] = json!(cfg.model);
+    let fields = payload.as_object_mut().context("生图请求应为对象")?;
+    let generation = path == "images/generations";
+    let model = cfg
+        .model
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let native_options = model.starts_with("gpt-image")
+        || model.starts_with("chatgpt-image")
+        || model.starts_with("dall-e");
+    if generation && !native_options {
+        fields.entry("n").or_insert(json!(1));
+        if fields
+            .get("background")
+            .is_some_and(|v| v == "opaque" || v == "auto")
+        {
+            fields.remove("background");
+        }
+    }
     for (name, value) in [("quality", &cfg.quality), ("size", &cfg.size)] {
-        if !value.is_empty() && (payload[name].is_null() || payload[name] == "auto") {
-            payload[name] = json!(value);
+        if fields.get(name).is_none_or(|v| v.is_null() || v == "auto") {
+            if !value.is_empty() {
+                fields.insert(name.into(), json!(value));
+            } else if generation && !native_options {
+                fields.remove(name);
+            }
         }
     }
     let res = http
@@ -198,7 +289,10 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
             };
             result.unwrap_or_else(|e| {
                 (
-                    StatusCode::BAD_GATEWAY,
+                    e.downcast_ref::<ImageError>()
+                        .map(|error| error.status)
+                        .filter(|status| status.is_client_error() || status.is_server_error())
+                        .unwrap_or(StatusCode::BAD_GATEWAY),
                     Json(json!({"error":{"message":e.to_string()}})),
                 )
                     .into_response()

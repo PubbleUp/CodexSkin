@@ -58,7 +58,10 @@ async fn native_image_tool_roundtrip() -> Result<()> {
     let images = serve(Router::new().route("/v1/images/generations",post(|headers: HeaderMap, Json(req):Json<Value>| async move {
         assert_eq!(headers["authorization"], "Bearer fixture-image");
         assert!(!headers.contains_key(route::ACTOR));
-        assert_eq!(req["model"], "fixture-model");
+        assert_eq!(req, json!({
+            "model":"gpt-image-2.6-sunburst","prompt":"red star",
+            "size":"auto","quality":"auto","background":"opaque"
+        }));
         Json(json!({"created":1,"data":[{"b64_json":STANDARD.encode(include_bytes!("../../icons/icon.png"))}]}))
     }))).await?;
     let complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -104,8 +107,8 @@ experimental_bearer_token = "fixture-chat"
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let route = Route::install(dir, &file, listener.local_addr()?.port(), true)?;
     let config = Config {
-        base_url: format!("{images}/v1"),
-        model: "fixture-model".into(),
+        base_url: images,
+        model: "gpt-image-2.6-sunburst".into(),
         ..Default::default()
     };
     let target = Arc::new(Mutex::new(Some(Arc::new(config.service("fixture-image")?))));
@@ -118,6 +121,15 @@ experimental_bearer_token = "fixture-chat"
     );
     cmd.current_dir(dir)
         .env_clear()
+        .env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").unwrap_or_default(),
+        )
+        .env("TEMP", dir)
+        .env("TMP", dir)
+        .env("USERPROFILE", dir)
+        .env("LOCALAPPDATA", dir)
+        .env("APPDATA", dir)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HTTPS_PROXY", "http://127.0.0.1:1")
         .env("NO_PROXY", "127.0.0.1,localhost")
@@ -221,6 +233,124 @@ async fn serve(router: Router) -> Result<String> {
     let url = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     Ok(url)
+}
+
+#[test]
+fn image_service_resolves_bare_hosts_and_explicit_paths() -> Result<()> {
+    for (suffix, expected) in [
+        ("", "/v1"),
+        ("/", "/v1"),
+        ("/v1/", "/v1"),
+        ("/proxy/api", "/proxy/api"),
+        ("/v1/images/generations", "/v1"),
+        ("/images/edits", ""),
+        ("/#", ""),
+    ] {
+        let config = Config {
+            base_url: format!("https://example.test{suffix}"),
+            ..Default::default()
+        };
+        let service = config.service("fixture-image")?;
+        assert_eq!(
+            service.config.base_url,
+            format!("https://example.test{expected}")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_defaults_match_direct_test_and_preserve_errors() -> Result<()> {
+    let images = serve(Router::new().route(
+        "/v1/images/generations",
+        post(|Json(body): Json<Value>| async move {
+            if body
+                == json!({
+                    "prompt":"A simple green square on a white background",
+                    "model":"gpt-image-2.6-sunburst",
+                    "size":"auto","quality":"auto","background":"opaque"
+                })
+            {
+                return (
+                    StatusCode::OK,
+                    Json(json!({"data":[{
+                        "b64_json": STANDARD.encode(include_bytes!("../../icons/icon.png"))
+                    }]})),
+                );
+            }
+            if body["prompt"] == "policy" {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error":{
+                        "code":"moderation_blocked","message":"private provider details"
+                    }})),
+                );
+            }
+            assert_eq!(body["background"], "transparent");
+            assert_eq!(body["size"], "123x456");
+            assert_eq!(body["quality"], "high");
+            assert_eq!(body["n"], 2);
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":{
+                    "param":"size","message":"private provider details"
+                }})),
+            )
+        }),
+    ))
+    .await?;
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("config.toml");
+    fs::write(
+        &file,
+        "model_provider = \"sample\"\n[model_providers.sample]\nbase_url = \"https://example.com/v1\"\n",
+    )?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let route = Route::install(temp.path(), &file, listener.local_addr()?.port(), true)?;
+    let config = Config {
+        base_url: images,
+        model: "gpt-image-2.6-sunburst".into(),
+        ..Default::default()
+    };
+    let service = Arc::new(config.service("fixture-image")?);
+    let http = proxy::client()?;
+    let direct = proxy::test_image(&service).await?;
+    let target = Arc::new(Mutex::new(Some(service)));
+    let monitor = proxy::Monitor::default();
+    let router = proxy::router(&route, http.clone(), target, monitor.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let send = || {
+        http.post(format!("{}/images/generations", route.local))
+            .header(route::ACTOR, route.local_token().unwrap())
+    };
+    let native = send()
+        .json(&json!({
+            "prompt":"A simple green square on a white background",
+            "size":"auto","quality":"auto","background":"opaque"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(native, direct);
+    let blocked = send().json(&json!({"prompt":"policy"})).send().await?;
+    assert_eq!(blocked.status(), StatusCode::BAD_REQUEST);
+    let message = blocked.text().await?;
+    assert!(message.contains("moderation_blocked") && !message.contains("private"));
+    let rejected = send()
+        .json(&json!({
+            "prompt":"test","size":"123x456","quality":"high","background":"transparent","n":2
+        }))
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    let message = rejected.text().await?;
+    assert!(message.contains("尺寸") && !message.contains("private"));
+    let status = monitor.lock().unwrap();
+    assert!(status.last.contains("400") && status.last.contains("尺寸"));
+    assert_eq!(status.count, 3);
+    Ok(())
 }
 
 #[tokio::test]

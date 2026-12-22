@@ -1600,6 +1600,16 @@ html[data-mode="dark"] .extensions-grid {
   padding: 7px 10px;
   border-radius: 8px;
 }
+.environment-time {
+  grid-column: 1 / -1;
+}
+.environment-time [role="alert"] {
+  color: var(--ext-danger);
+  overflow-wrap: anywhere;
+}
+.environment-time button {
+  flex-shrink: 0;
+}
 .image-service [role="alert"] {
   color: var(--ext-danger);
   background: color-mix(in srgb, var(--ext-danger) 9%, transparent);
