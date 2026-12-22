@@ -49,6 +49,7 @@ async fn catalogs() {
     assert!(a.is_ok() && b.is_ok());
 }
 
+mod codex_config;
 mod connection;
 #[cfg(windows)]
 mod windows_host;
@@ -398,6 +399,15 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     let result = match action {
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
             return image_gateway::action(app, state, action, v).await,
+        "environment_time" => {
+            ensure!(!state.isolated, "隔离模式下无法访问 Codex 配置");
+            let omit = v.get("omit")
+                .map(|value| value.as_bool().context("无效的时间设置"))
+                .transpose()?;
+            let _guard = state.mutate.lock().await;
+            let path = codex_config::config_path()?;
+            return Ok(json!(codex_config::omit_environment_time(&path, omit)?));
+        }
         "popup" => {
             let popup = app.state::<tray::Popup>();
             return Ok(

@@ -206,7 +206,12 @@ function railFallbacks(c: Dict): Dict {
     PreviewBorder: c.line,
   };
 }
-function Toggle({ on, set, label }: { on: boolean; set: (x: boolean) => void; label?: string }) {
+function Toggle({ on, set, label, disabled }: {
+  on: boolean;
+  set: (x: boolean) => void;
+  label?: string;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -214,6 +219,7 @@ function Toggle({ on, set, label }: { on: boolean; set: (x: boolean) => void; la
       role="switch"
       aria-label={label}
       aria-checked={on}
+      disabled={disabled}
       onClick={() => set(!on)}
     >
       <i />
@@ -2505,6 +2511,7 @@ function App() {
                 </div>
               </div>
             </section>
+            <EnvironmentTime isolated={m.isolated} />
           </div>
         )}
         {page === 8 && (
@@ -2688,6 +2695,58 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
         <RotateCcw />恢复默认
       </button>
     </>
+  );
+}
+
+function EnvironmentTime({ isolated }: { isolated: boolean }) {
+  const [omitted, setOmitted] = use<boolean>();
+  const [busy, setBusy] = use(false);
+  const [error, setError] = use("");
+  const label = "不发送环境信息里的当前时间";
+
+  async function sync(omit?: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      setOmitted(await api<boolean>("environment_time", { omit }));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!isolated) void sync();
+  }, [isolated]);
+
+  return (
+    <section className="extension-card environment-time" aria-label={label}>
+      <div className="ext-heading">
+        <EyeOff />
+        <h3>{label}</h3>
+        <Toggle
+          label={label}
+          on={!!omitted}
+          disabled={isolated || busy || omitted === undefined}
+          set={sync}
+        />
+      </div>
+      <small>保留工作目录和 Shell 等信息，省去每轮变化的时间，有助于提高提示词缓存命中率。</small>
+      {error ? (
+        <div className="ext-note">
+          <small role="alert">{error}</small>
+          <button type="button" onClick={() => sync()}>重新读取</button>
+        </div>
+      ) : (
+        <small role="status" className="ext-note">
+          <Info />
+          {isolated ? "隔离模式下不可用"
+            : omitted === undefined ? "正在读取配置…"
+            : busy ? "正在保存…"
+            : "切换后自动保存，对新会话生效。"}
+        </small>
+      )}
+    </section>
   );
 }
 

@@ -3,7 +3,7 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-use crate::{Store, settings};
+use crate::{Store, codex_config::config_path, settings};
 use anyhow::{Context, Result, ensure};
 use route::Route;
 use serde::{Deserialize, Serialize};
@@ -130,14 +130,7 @@ pub struct Gateway {
     error: String,
 }
 
-fn config_path() -> Result<PathBuf> {
-    let home = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|p| p.join(".codex")))
-        .context("无法定位 Codex 配置目录")?;
-    ensure!(home.is_absolute(), "CODEX_HOME 应为绝对路径");
-    Ok(home.join("config.toml"))
-}
+
 
 impl Gateway {
     fn stop(&mut self, dir: &Path) -> Result<()> {
@@ -186,13 +179,6 @@ impl Gateway {
         let activity = self.running.as_ref().map(|r| r.monitor.lock().unwrap());
         let error = if cfg.enabled && !running && self.error.is_empty() {
             "Codex 供应商或生图配置已变化，请重新连接并重启 Codex。"
-        } else if running
-            && self
-                .running
-                .as_ref()
-                .is_some_and(|r| r.route.needs_api_provider())
-        {
-            "当前内置 API 连接没有匹配的自定义供应商，Codex 可能不提供原生生图工具。"
         } else {
             &self.error
         };
