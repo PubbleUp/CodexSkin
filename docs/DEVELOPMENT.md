@@ -4,7 +4,7 @@
 
 Windows x64 使用 Node 24、npm、Rust stable MSVC、Windows SDK、NSIS、WebView2。PowerShell 在项目根目录加载 `. E:\project\other\CodexSkin\scripts\env.ps1`，运行 `npm.cmd ci` 与 `npm.cmd run dev`。有本机工具链时脚本设置当前进程编译环境，没有时使用已有开发者终端。SKIN_CACHE 可指定独立绝对路径，默认 D:\BuildCache\CodexSkin，磁盘不存在时回退本地应用数据目录。构建脚本从 NSIS 产物生成北京时间文件名。不要使用其他项目的目标目录。
 
-macOS 使用 Xcode Command Line Tools、Rustup、Node 24。原生程序默认位于 `/Applications/Codex.app/Contents/MacOS/Codex`。通过 AppHandle 的窗口外观与 ThemeChanged 检测系统主题，图片转换使用 sips。工作流支持手动运行或 v 开头标签触发，两个架构分别上传 DMG 构件，不执行发布。分发前需在 macOS 确认签名、公证、菜单栏及辅助启动行为。
+macOS 使用 Xcode Command Line Tools、Rustup、Node 24。`mac_host.rs` 优先查找 `/Applications/Codex.app`，其次是 `/Applications/ChatGPT.app`，也支持指定应用包或可执行文件的绝对路径。`launch_host` 默认关闭，开启后仅在非隔离启动时尝试一次，复用已连接窗口，避免重启正在使用的宿主。通过 AppHandle 的窗口外观与 ThemeChanged 检测系统主题，图片转换使用 sips。工作流支持手动运行或 v 开头标签触发，两个架构分别上传 DMG 构件，不执行发布。分发前需在 macOS 确认签名、公证、菜单栏及辅助启动行为。
 
 ## 连接生命周期
 

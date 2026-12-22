@@ -6,6 +6,12 @@ Codex Skin 是一款面向 Windows 和 macOS 的独立 Codex 主题管理器。�
 
 **[下载最新版本](https://github.com/PubbleUp/CodexSkin/releases/latest)** · Windows 10/11 x64 · macOS 12 及以上（Apple Silicon / Intel）
 
+## macOS 独立启动
+
+无需启动 Codex++。首次使用时，先完全退出已普通启动的 Codex 或 ChatGPT，在 Codex Skin 的「Codex 连接」中点击「启动并连接」，再打开皮肤。路径留空时优先查找 `/Applications/Codex.app`，其次是 `/Applications/ChatGPT.app`。如已连接，则直接复用窗口。
+
+需要以后一起启动时，开启「随 Codex Skin 启动应用」和「自动接管」。前者默认关闭，只在 Codex Skin 启动时检查一次；后者负责给新窗口应用设置。调试端口仅在可信设备上使用。
+
 ## 主要功能
 
 - **主题编辑**：分别调整侧边栏、菜单、消息气泡、过程回复、命令执行、输入框和代码块的颜色、边框与透明度，实时对比修改前后的效果。
