@@ -1,6 +1,6 @@
 {
   "productName": "Codex Skin",
-  "version": "1.3.0",
+  "version": "2.1.1",
   "identifier": "com.pubbleup.codexskin",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -60,7 +60,7 @@
   "plugins": {
     "updater": {
       "endpoints": ["https://github.com/PubbleUp/CodexSkin/releases/latest/download/latest.json"],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBOUJDMDU4RTM4QTNFMTUKUldRVlBvcmpXTUNiU3J1dTl4VkF2STNpY2RVbWZRUzVIajlrQjd6ak9CUFZGZzJib05TVVVUcCsK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5QzBFOUZEQzY0RDM5MDEKUldRQk9VM0cvZW5BZVJ4Y1FyWHJXaFRHcmZOUDE1SUE2bTROSUN6ZXRVRFNHKzVmaUVtOUJvbEMK",
       "requireSignedVersion": true,
       "windows": { "installMode": "passive" }
     }

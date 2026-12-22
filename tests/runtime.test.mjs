@@ -521,6 +521,36 @@ test("conversation navigation colors retain native marker motion and isolate the
   assert.equal(await css("#saved", "color"), "rgb(24, 164, 86)");
   assert.equal(await css("#popup", "backgroundColor"), "rgba(0, 0, 0, 0)");
   assert.equal(await css("#unrelated", "color"), "rgb(255, 0, 0)");
+  // Reproduce Codex++ shifting a Radix popover across the rail, both before and after a side flip.
+  await page.addStyleTag({ content: `
+    html[data-codex-plus-activity-overlay-right="true"] [data-radix-popper-content-wrapper]:has([data-thread-user-message-navigation-tooltip-preview]) {
+      translate:calc(-100% - 8px) !important;
+    }` });
+  await page.evaluate(() => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-radix-popper-content-wrapper', '');
+    wrapper.style.cssText = 'position:fixed;left:0;top:0;width:320px';
+    document.body.append(wrapper);
+    wrapper.append(document.querySelector('#popup'));
+    document.documentElement.dataset.codexPlusActivityOverlayRight = 'true';
+  });
+  for (const [side, width, inset] of [['left', 36, 30], ['right', 36, 380], ['right', 42, 420], ['left', 42, 30]]) {
+    const gap = await page.evaluate(([side, width, inset]) => {
+      const rail = document.querySelector('#rail');
+      rail.style.right = `${inset}px`;
+      rail.querySelectorAll('button').forEach(el => el.style.width = `${width}px`);
+      const rect = rail.getBoundingClientRect();
+      const popup = document.querySelector('#popup');
+      popup.dataset.side = side;
+      const wrapper = popup.parentElement;
+      wrapper.style.setProperty('--radix-popper-anchor-width', `${rect.width}px`);
+      wrapper.style.transform = `translate(${side === 'right' ? rect.right : rect.left - wrapper.offsetWidth}px, 50px)`;
+      return rect.left - document.querySelector('#preview').getBoundingClientRect().right;
+    }, [side, width, inset]);
+    assert.equal(gap, 8, `preview gap with ${side} placement and ${width}px rail`);
+  }
+  await page.evaluate(() => delete document.documentElement.dataset.codexPlusActivityOverlayRight);
+  assert.equal(await css('[data-radix-popper-content-wrapper]', 'translate'), 'none');
   await page.evaluate(() => window.__skinLease.stop());
   assert.equal(await css("#normal span", "opacity"), "0.4");
   assert.equal(await css("#preview", "backgroundColor"), "rgb(51, 51, 51)");
@@ -560,9 +590,93 @@ test("wallpaper layouts work on the wide and conversation surfaces", async (t) =
     assert.deepEqual(await wallpaper("main"), [true, size, "no-repeat", "50% 50%"]);
   }
   await mount("tile");
+  assert.equal(await page.locator("main").evaluate(el => getComputedStyle(el, "::after").content), "none");
   assert.deepEqual(await wallpaper("main"), [true, "auto", "repeat", "0% 0%"]);
   await mount("tile", img);
   assert.deepEqual(await wallpaper("body"), [true, "auto", "repeat", "0% 0%"]);
+  await mount("contain", img);
+  await mount("cover", img);
+  assert.equal(await page.locator("body").evaluate(el => getComputedStyle(el, "::after").content), "none");
   await mount();
   assert.deepEqual((await wallpaper("main")).slice(0, 3), [true, "cover", "no-repeat"]);
+});
+
+test("fitted wallpaper blurs the exposed bands while keeping the original sharp", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 480, height: 360 } });
+  await page.setContent(`<!doctype html><style>body { margin: 0 } main { height: 100vh }</style>
+    <main class="main-surface"></main><div class="macos-window-backdrop" style="position:fixed;inset:0;z-index:-1;background:white"></div>`);
+  for (const wide of [false, true]) {
+    const source = await page.evaluate((wide) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = wide ? 240 : 120;
+      canvas.height = wide ? 120 : 240;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "red";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "blue";
+      ctx.fillRect(wide ? 120 : 0, wide ? 0 : 120, 240, 240);
+      return canvas.toDataURL();
+    }, wide);
+    for (const layout of ["contain", "center"]) {
+      const theme = { art: { taskMode: "full" }, wall: { layout }, userTransparency: 100 };
+      const args = [theme, source, read("base.css"), "", layout];
+      await page.evaluate(`${script}(...${JSON.stringify(args)})`);
+      await page.waitForSelector('html[data-cskin-art-ready="true"]', { state: "attached", timeout: 5000 });
+      const shot = await page.screenshot({ animations: "disabled" });
+      const [edge, left, right] = await page.evaluate(async ({ data, wide }) => {
+        const image = new Image();
+        image.src = data;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const pixel = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+        return wide ? [pixel(240, 4), pixel(236, 180), pixel(244, 180)]
+          : [pixel(4, 180), pixel(240, 176), pixel(240, 184)];
+      }, { wide, data: "data:image/png;base64," + shot.toString("base64") });
+      const label = (wide ? "wide " : "portrait ") + layout;
+      assert.ok(Math.min(edge[0], edge[2]) > edge[1] + 45, label + " edge: " + edge);
+      assert.ok(left[0] > left[2] + 90 && right[2] > right[0] + 90, label + " center: " + [left, right]);
+    }
+  }
+});
+
+test("thread footer lets wallpaper through below the composer without clearing the editor", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 800, height: 480 } });
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0 } main { height: 100vh }
+    .footer { position: absolute; inset: auto 0 0; height: 120px }
+    .footer::before, .footer::after { content: ""; position: absolute; inset-inline: 16px; pointer-events: none }
+    .footer::before { top: 50%; bottom: 16px; background: linear-gradient(transparent, #131b29 60%) }
+    .footer::after { bottom: 0; height: 16px; background: #131b29 }
+    [data-composer-body] { position: relative; margin: auto; width: 320px; height: 104px; background: #103033 }
+  </style><main data-app-shell-main-surface>
+    <div class="footer pointer-events-none absolute"><div data-thread-scroll-footer="true">
+      <div class="thread-composer-column"><div data-thread-composer-backdrop><div data-composer-body></div></div></div>
+    </div></div></main>`);
+  const footer = page.locator(".footer");
+  const band = () => page.screenshot({ clip: { x: 20, y: 420, width: 160, height: 60 } });
+  const theme = { wall: { layout: "contain" }, art: { taskMode: "ambient" } };
+  const args = [theme, img, read("base.css"), "", "footer"];
+  await page.evaluate(`${script}(...${JSON.stringify(args)})`);
+  await page.waitForSelector('html[data-cskin-art-ready="true"]');
+  await page.evaluate(async () => {
+    const image = new Image();
+    image.src = getComputedStyle(document.body, "::before").backgroundImage.slice(5, -2);
+    await image.decode();
+  });
+  assert.equal(await page.locator("[data-composer-body]").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(16, 48, 51)");
+  const actual = await band();
+  await footer.evaluate(el => { el.style.visibility = "hidden"; });
+  assert.ok(actual.equals(await band()), "the exposed bottom band must match the unobstructed wallpaper");
+  await footer.evaluate(el => { el.style.visibility = ""; });
+  await page.evaluate(() => window.__skinLease.stop());
+  assert.match(await footer.evaluate(el => getComputedStyle(el, "::before").backgroundImage), /linear-gradient/);
+  assert.equal(await footer.evaluate(el => getComputedStyle(el, "::after").backgroundColor), "rgb(19, 27, 41)");
 });

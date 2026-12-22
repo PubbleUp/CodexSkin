@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import shortcutFromEvent from "../runtime/shortcut.js";
 import { chromium } from "playwright-core";
 
 const runtime = readFileSync(new URL("../runtime/session-delete.js", import.meta.url), "utf8");
@@ -33,6 +34,8 @@ window.addPlus = row => {
   btn.textContent = 'Codex++';
   btn.addEventListener('click', () => window.plusClicks++);
   group.append(btn);
+  row.dataset.codexDeleteRow = 'true';
+  row.style.setProperty('--codex-session-title-max-width', '164px');
   row.append(group);
 };
 const allowed = {};
@@ -56,10 +59,11 @@ export const __webpack_require__ = () => { const out = {}; action(null,out); ret
 __webpack_require__.m = { fixture:action };
 `;
 
-test("sidebar deletion gives Codex Skin priority, still uses native confirmation, and releases on stop", async (t) => {
+test("sidebar hides only injected delete actions, uses keyboard focus and releases on stop", async (t) => {
   const browser = await chromium.launch(browserOptions);
   t.after(() => browser.close());
   const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
   await page.route("**/assets/app.js", route => route.fulfill({ contentType: "text/javascript", body: entry }));
   await page.route("**/index.html", route => route.fulfill({ contentType: "text/html", body: `
     <style>
@@ -71,7 +75,8 @@ test("sidebar deletion gives Codex Skin priority, still uses native confirmation
       main>div:hover :is(.pin,.archive){opacity:1}
       .codex-session-actions{right:56px;opacity:0}
       main>div:hover .codex-session-actions{opacity:1}
-      .codex-delete-button{width:24px;height:24px;visibility:visible!important;overflow:hidden}
+      [data-codex-delete-row="true"]:is(:hover,:focus-within) [data-thread-title]{max-width:var(--codex-session-title-max-width)}
+      .codex-delete-button{display:block!important;width:24px;height:24px;visibility:visible!important;overflow:hidden}
     </style><main></main><script type="module" src="/assets/app.js"></script>` }));
   await page.goto("http://codex-skin.test/index.html");
   await page.evaluate(([one, two]) => {
@@ -79,98 +84,116 @@ test("sidebar deletion gives Codex Skin priority, still uses native confirmation
     window.addPlus(window.mount(`other:${two}`, two, 'other', '不支持的主机'));
     window.addPlus(window.mount(`other:${two}`, two, 'local', '主机冲突'));
   }, [one, two]);
-  const owned = page.locator("[data-cskin-session-delete-row]");
-  const shortcut = page.getByRole("button", { name: "删除会话" });
-  // An update can reconnect to a Codex renderer that still has the old runtime.
-  await page.evaluate(() => {
-    window.legacyStops = 0;
-    window.__cskinSessionDelete = {
-      beat: () => ({ ready: true, rows: 0 }),
-      stop() { window.legacyStops++; delete window.__cskinSessionDelete; },
-    };
-  });
-  await page.evaluate(`(${runtime})(undefined, 'first-instance')`);
-  await owned.waitFor();
-  assert.equal(await page.evaluate(() => window.legacyStops), 1);
-  assert.equal(await page.evaluate(`(() => {
-    const previous = window.__cskinSessionDelete;
-    (${runtime})(undefined, 'first-instance');
-    return previous === window.__cskinSessionDelete;
-  })()`), true);
-  assert.equal(await owned.count(), 1);
-  assert.equal(await owned.locator(".codex-delete-button").isVisible(), false);
-  assert.equal(await page.locator(".codex-delete-button:visible").count(), 2);
-
-  await owned.hover();
-  const layout = () => owned.evaluate(row => ({
-    titleRight: row.querySelector('[data-thread-title]').getBoundingClientRect().right,
-    pinOpacity: getComputedStyle(row.querySelector('.pin')).opacity,
-    archiveOpacity: getComputedStyle(row.querySelector('.archive')).opacity,
-    deleteLeft: document.querySelector('[data-cskin-session-delete-button]').getBoundingClientRect().left,
+  const install = (binding, revision = "test", lease = 22000) =>
+    page.evaluate(`(${runtime})(${lease},${JSON.stringify(revision)},${JSON.stringify(binding)},${shortcutFromEvent})`);
+  const rows = page.locator("main:first-of-type > div");
+  const first = rows.first();
+  const dialog = page.getByRole("dialog");
+  const layout = row => row.evaluate(el => ["[data-thread-title]", ".pin", ".archive"].map(selector => {
+    const node = el.querySelector(selector);
+    return [node.offsetLeft, node.offsetWidth, getComputedStyle(node).opacity];
   }));
-  const before = await layout();
-  await shortcut.hover();
-  assert.deepEqual(await layout(), before);
-  assert.equal(await owned.locator('.codex-session-actions > [data-cskin-session-delete-button]').count(), 1);
-  assert.equal(before.pinOpacity, '1');
-  assert.equal(before.archiveOpacity, '1');
-  assert.ok(before.titleRight < before.deleteLeft, 'title must leave room for delete');
-  await owned.locator('.pin').hover();
-  await shortcut.hover();
-  assert.deepEqual(await layout(), before);
-  await page.locator('[data-app-action-sidebar-thread-host-id="other"]').hover();
-  assert.equal(await shortcut.count(), 0);
-  assert.ok(await owned.locator('[data-thread-title]').evaluate(el => el.getBoundingClientRect().right) > before.titleRight);
-  await owned.hover();
-  assert.deepEqual(await layout(), before);
-  assert.equal(await page.evaluate(`(() => {
-    const previous = window.__cskinSessionDelete;
-    (${runtime})(undefined, 'new-instance');
-    return previous !== window.__cskinSessionDelete;
-  })()`), true);
-  await owned.waitFor();
-  // The new runtime must acquire the row and show only one shortcut.
-  await owned.locator('[data-thread-title]').hover();
-  await shortcut.hover();
-  assert.deepEqual(await layout(), before);
-  assert.equal(await shortcut.count(), 1);
-  await shortcut.click();
-  await page.getByRole("button", { name: "取消" }).click();
+  await page.evaluate(two => {
+    window.mount(`local:${two}`, two);
+    document.body.insertAdjacentHTML('beforeend', '<button class="codex-delete-button">归档页</button>');
+    window.legacyStops = 0;
+    window.__cskinSessionDelete = { stop() { window.legacyStops++; delete window.__cskinSessionDelete; } };
+  }, two);
+  const second = rows.nth(3);
+  await second.hover();
+  const baseline = await layout(second);
+  await install(null);
+  assert.equal(await page.evaluate(() => window.legacyStops), 1);
+  await first.hover();
+  assert.deepEqual(await layout(first), baseline);
+  assert.equal(await page.locator('main .codex-delete-button:visible, [data-cskin-session-delete-button]').count(), 0);
+  assert.equal(await page.locator('body > .codex-delete-button').isVisible(), true);
+  assert.equal(await first.locator('.codex-session-actions').isVisible(), false);
+  await first.press('Delete');
+  assert.equal(await dialog.count(), 0);
+
+  await install('Delete');
+  await page.waitForFunction(() => window.__cskinSessionDelete.beat().rows === 2);
+  await rows.nth(1).press('Delete');
+  await rows.nth(2).press('Delete');
+  await first.locator('input').press('Delete');
+  await first.locator('.pin').press('Delete');
+  await first.press('Shift+Delete');
+  await first.evaluate(el => el.insertAdjacentHTML('beforeend', '<div contenteditable data-interactive-row-link>重命名</div>'));
+  await first.locator('[contenteditable]').press('Delete');
+  assert.equal(await dialog.count(), 0);
+  // Real Codex focuses a conversation region and then the composer on navigation.
+  await first.evaluate(row => {
+    row.querySelector('input').remove();
+    row.querySelector('[contenteditable]').remove();
+    row.setAttribute('role', 'button');
+    document.body.insertAdjacentHTML('beforeend', '<main role="region" tabindex="-1"></main><div role="textbox" contenteditable data-composer-markdown>draft</div>');
+    row.addEventListener('click', () => {
+      document.querySelector('[role="region"]').focus();
+      setTimeout(() => {
+        document.querySelector('[data-composer-markdown]').focus();
+        window.navigationDone = true;
+      }, 60);
+    });
+  });
+  await first.locator('[data-thread-title]').click();
+  await page.waitForFunction(() => window.navigationDone);
+  await page.waitForSelector('main > div:first-child:focus');
+  await page.locator('[data-composer-markdown]').click();
+  await page.keyboard.press('Delete');
+  assert.equal(await dialog.count(), 0);
+  await page.evaluate(() => { window.navigationDone = false; });
+  await first.locator('[data-thread-title]').click();
+  await page.waitForFunction(() => window.navigationDone);
+  await page.waitForSelector('main > div:first-child:focus');
+  await second.hover();
+  assert.deepEqual(await layout(second), baseline);
+  await page.keyboard.down('Delete');
+  await page.getByRole('button', { name: '取消' }).click();
+  await first.focus();
+  await page.keyboard.down('Delete');
+  await page.keyboard.up('Delete');
+  assert.equal(await dialog.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.opened), [{ hostId: 'local', threadId: one }]);
   assert.deepEqual(await page.evaluate(() => window.deleted), []);
 
-  // React may replace the complete row, and Codex++ may install its button later.
-  await page.evaluate(two => {
-    document.querySelector('[data-cskin-session-delete-row]').remove();
-    window.newRow = window.mount(`local:${two}`, two, 'local', '重建的会话');
+  // Rebuilt rows, late Codex++ injection, and a group shared with another action.
+  await second.evaluate((row, two) => {
+    row.remove();
+    const next = window.mount(`local:${two}`, two);
+    window.addPlus(next);
+    const button = next.querySelector('.codex-delete-button');
+    button.className = '';
+    button.dataset.codexPlusRowAction = 'builtin:session-delete:rowAction:session-delete';
   }, two);
-  await owned.waitFor();
-  await owned.hover();
-  await shortcut.hover();
-  const standalone = await layout();
-  assert.equal(standalone.pinOpacity, '1');
-  assert.equal(standalone.archiveOpacity, '1');
-  assert.ok(standalone.titleRight < standalone.deleteLeft, 'title must also leave room without Codex++');
-  await page.evaluate(() => window.addPlus(window.newRow));
-  assert.equal(await owned.locator(".codex-delete-button").isVisible(), false);
-  await owned.locator('.codex-session-actions > [data-cskin-session-delete-button]').waitFor();
-  await owned.locator("input").press("Delete");
-  assert.equal(await page.getByRole("dialog").count(), 0);
-  await owned.press("Delete");
-  await page.getByRole("button", { name: "确认删除" }).click();
-  assert.deepEqual(await page.evaluate(() => ({ opened: window.opened, deleted: window.deleted, plus: window.plusClicks })), {
-    opened: [{ hostId: "local", threadId: one }, { hostId: "local", threadId: two }],
-    deleted: [{ hostId: "local", threadId: two }],
-    plus: 0,
-  });
-
-  await page.evaluate(one => window.addPlus(window.mount(`local:${one}`, one)), one);
-  await owned.waitFor();
+  await second.hover();
+  assert.deepEqual(await layout(second), baseline);
+  assert.equal(await second.locator('[data-codex-plus-row-action]').isVisible(), false);
+  await second.locator('.codex-session-actions').evaluate(group => group.insertAdjacentHTML('afterbegin','<button>更多</button>'));
+  assert.equal(await second.getByRole('button', {name:'更多'}).isVisible(), true);
+  assert.equal(await second.getAttribute('data-codex-delete-row'), 'true');
+  await install('Ctrl+Shift+D');
+  await second.press('Delete');
+  await second.press('Control+d');
+  assert.equal(await dialog.count(), 0);
+  await second.press('Control+Shift+d');
+  await page.getByRole('button', { name: '确认删除' }).click();
+  assert.deepEqual(await page.evaluate(() => window.deleted), [{ hostId: 'local', threadId: two }]);
+  assert.equal(await page.evaluate(() => window.plusClicks), 0);
+  await install(null);
+  await first.press('Control+Shift+d');
+  await first.press('Delete');
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await first.locator('.codex-delete-button').isVisible(), false);
+  await install('Cmd+D', 'fresh');
+  await page.waitForFunction(() => window.__cskinSessionDelete.beat().ready);
+  await first.press('Meta+d');
+  await page.getByRole('button', { name: '取消' }).click();
   await page.evaluate(() => window.__cskinSessionDelete.stop());
-  assert.equal(await owned.count(), 0);
-  assert.equal(await page.locator("[data-cskin-session-delete-button]").count(), 0);
-  assert.equal(await page.locator(".codex-delete-button:visible").count(), 3);
-  await page.evaluate(`(${runtime})(150)`);
-  await owned.waitFor();
-  await owned.waitFor({ state: "detached" });
-  assert.equal(await page.locator(".codex-delete-button:visible").count(), 3);
+  assert.equal(await first.getAttribute('data-codex-delete-row'), 'true');
+  assert.equal(await page.locator('main .codex-delete-button:visible').count(), 3);
+  await install(null, 'lease', 250);
+  await first.locator('.codex-delete-button').waitFor({ state: 'hidden' });
+  await first.locator('.codex-delete-button').waitFor({ state: 'visible' });
+  assert.equal(await first.getAttribute('data-codex-delete-row'), 'true');
 });

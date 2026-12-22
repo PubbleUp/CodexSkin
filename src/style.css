@@ -580,6 +580,15 @@ main.editor-page {
   box-shadow: 0 6px 24px #0001;
   border: 1px solid var(--line);
 }
+.preview > .preview-wallpaper-fill {
+  position: absolute;
+  inset: -24px;
+  z-index: -2;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: blur(8px);
+  pointer-events: none;
+}
 .preview > .preview-wallpaper,
 .preview > video {
   position: absolute;
@@ -1313,6 +1322,30 @@ h4 {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.ext-shortcut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 10px;
+}
+.ext-shortcut span {
+  margin-right: auto;
+}
+.ext-shortcut [aria-pressed] {
+  min-width: 92px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ext-shortcut [aria-pressed="true"] {
+  color: var(--green);
+  background: var(--tint);
+  border-color: var(--green);
+}
+.ext-shortcut ~ small {
+  display: block;
 }
 .ext-heading {
   margin-bottom: 7px;

@@ -181,8 +181,11 @@ pub(crate) fn read_skin_video(path: &Path, extension: &str) -> anyhow::Result<Ve
 fn prepare_image(
     source: &Path,
     managed_dir: &Path,
-    _extension: &str,
+    extension: &str,
 ) -> anyhow::Result<(PathBuf, String)> {
+    if extension == "gif" {
+        return Ok((source.to_path_buf(), extension.to_string()));
+    }
     let prepared = managed_dir.join(".dream-skin-import.jpg");
     let output = std::process::Command::new("/usr/bin/sips")
         .args(["-s", "format", "jpeg"])

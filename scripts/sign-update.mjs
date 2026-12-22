@@ -11,15 +11,16 @@ const config = JSON.parse(
   readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"),
 );
 const [win, secret] = process.argv.slice(2);
-if (!win || !secret || version !== config.version)
+if (!win || (!secret && !process.env.TAURI_SIGNING_PRIVATE_KEY) || version !== config.version)
   throw Error(
-    "Expected matching versions and arguments: windows-installer signing-key",
+    "Expected matching versions and arguments: windows-installer [signing-key] or TAURI_SIGNING_PRIVATE_KEY",
   );
 const dir = resolve(win, ".."),
   name = basename(win);
+const setup = `CodexSkin-${version}-windows-x64-setup`;
 if (
-  !name.startsWith(`CodexSkin-${version}-windows-x64-setup-`) ||
-  !/-\d{8}-\d{6}\.exe$/.test(name)
+  name !== `${setup}.exe` &&
+  !(name.startsWith(setup) && /^-\d{8}-\d{6}\.exe$/.test(name.slice(setup.length)))
 )
   throw Error("Windows package version or name mismatch");
 const platforms = {},
@@ -53,8 +54,7 @@ for (const [target, file] of Object.entries({
       join(root, "node_modules/@tauri-apps/cli/tauri.js"),
       "signer",
       "sign",
-      "-f",
-      resolve(secret),
+      ...(secret ? ["-f", resolve(secret)] : []),
       "--app-version",
       version,
       asset,

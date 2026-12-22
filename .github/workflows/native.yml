@@ -1,0 +1,124 @@
+name: Codex Skin Native Builds
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to rebuild (leave blank for selected ref)
+        type: string
+        required: false
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['.github/workflows/native.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: windows-2025
+            target: x86_64-pc-windows-msvc
+            cpu: x86_64
+            label: x64
+          - host: macos-15
+            target: aarch64-apple-darwin
+            cpu: arm64
+            label: arm64
+          - host: macos-15-intel
+            target: x86_64-apple-darwin
+            cpu: x86_64
+            label: x64
+    env:
+      TARGET: ${{ matrix.target }}
+      CPU: ${{ matrix.cpu }}
+      LABEL: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify native toolchain and source version
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustc -vV
+          test "$(rustc -vV | tr -d '\r' | awk '/^host:/ {print $2}')" = "$TARGET"
+          version=$(node -p "require('./package.json').version" | tr -d '\r')
+          test -z "$TAG" || test "$TAG" = "v$version"
+          cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
+      - name: Build native Windows NSIS installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Expected Windows x64' }
+          npm.cmd ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm.cmd run desktop -- --target $env:TARGET --bundles nsis -- --locked
+          if ($LASTEXITCODE) { throw 'Windows build failed' }
+          $release = "src-tauri/target/$env:TARGET/release"
+          $exe = [IO.File]::ReadAllBytes((Resolve-Path "$release/codex-skin.exe").Path)
+          $pe = [BitConverter]::ToInt32($exe, 0x3c)
+          if ([BitConverter]::ToUInt32($exe, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($exe, $pe + 4) -ne 0x8664) {
+            throw 'Expected an AMD64 PE application'
+          }
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $setup = @(Get-ChildItem "$release/bundle/nsis" -File -Filter "*_${version}_x64-setup.exe")
+          if ($setup.Count -ne 1 -or $setup[0].Length -lt 100000) { throw 'Expected one NSIS installer' }
+          New-Item -ItemType Directory -Path dist-release | Out-Null
+          Copy-Item -LiteralPath $setup[0].FullName -Destination "dist-release/CodexSkin-$version-windows-x64-setup.exe"
+          Get-FileHash dist-release/*
+      - name: Build native macOS app and disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$CPU"
+          bash scripts/build-macos.sh "$TARGET"
+      - name: Verify disk image and application architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/$TARGET/release/bundle"
+          image=("$bundle"/dmg/*.dmg)
+          test "${#image[@]}" -eq 1
+          hdiutil verify "${image[0]}"
+          bin="src-tauri/target/$TARGET/release/codex-skin"
+          test -x "$bin"
+          test "$(lipo -archs "$bin")" = "$CPU"
+          version=$(node -p "require('./package.json').version" | tr -d '\r')
+          mkdir -p dist-release
+          cp "${image[0]}" "dist-release/CodexSkin-$version-macos-$LABEL.dmg"
+          app=("$bundle"/macos/*.app)
+          test "${#app[@]}" -eq 1
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app[0]}/Contents/Info.plist")
+          test "$(lipo -archs "${app[0]}/Contents/MacOS/$executable")" = "$CPU"
+          COPYFILE_DISABLE=1 tar -czf "dist-release/CodexSkin-$version-macos-$LABEL.app.tar.gz" -C "$bundle/macos" "$(basename "${app[0]}")"
+          shasum -a 256 dist-release/*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: CodexSkin-${{ matrix.target }}
+          path: dist-release/*
+          if-no-files-found: error
+      - name: Keep DMG for diagnostics
+        uses: actions/upload-artifact@v6
+        if: failure() && runner.os == 'macOS'
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          retention-days: 1
