@@ -14,7 +14,7 @@ Codex Skin 是一款面向 Windows 和 macOS 的独立 Codex 主题管理器。�
 
 ## 原生生图
 
-在「扩展设置 → 生图工具」中填写 OpenAI 兼容的 Base URL（含服务要求的 `/v1` 等路径）、API Key 和模型。可直接手填模型，也可通过「测试连接并拉取模型」读取 `/models`。「测试生图」会调用一次真实接口，可能收费。密钥保存在 macOS 钥匙串或 Windows 凭据管理器中。
+在「扩展设置 → 生图工具」中填写 OpenAI 兼容的 Base URL（含服务要求的 `/v1` 等路径）、API Key 和模型。可直接手填模型，也可点击「测试连接」从 `/models` 获取模型列表。「测试生图」会调用一次真实接口，可能收费。密钥保存在 macOS 钥匙串或 Windows 凭据管理器中。
 
 使用内置 OpenAI 且未指定对话地址时，请选对登录方式。打开开关后，完全退出并重新启动 Codex，保持 Codex Skin 在后台运行。网关会临时修改 `CODEX_HOME`（默认 `~/.codex`）下的 `config.toml`，原生 `images/generations` 和 `images/edits` JSON 请求发往指定图片服务，普通请求转发至原对话服务。图片服务需返回 `data[].b64_json` 或同源图片链接。仅支持本身提供原生生图工具的客户端和账号；不会替换 MCP、其他插件或对话服务内部执行的生图。
 

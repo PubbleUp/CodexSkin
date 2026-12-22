@@ -53,6 +53,7 @@ import {
   Power,
   CloudDownload,
   PanelLeft,
+  UserRound,
 } from "lucide-react";
 import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
@@ -2444,23 +2445,37 @@ function App() {
                   set={(session_delete) => settings({ session_delete }, true)}
                 />
               </div>
-              <small>单击侧栏会话标题，或用键盘聚焦会话后，按快捷键打开删除确认。</small>
-              {p.session_delete && (
-                <>
+              <small>选中侧栏会话后，按快捷键打开删除确认。</small>
+              <div className="shortcut-panel">
+                {p.session_delete ? (
                   <DeleteShortcut
                     value={p.session_delete_shortcut || "Delete"}
                     save={(session_delete_shortcut) => settings({ session_delete_shortcut }, true)}
                   />
-                  <small>永久删除前将由 Codex 弹出确认窗口。</small>
-                  <small role="status">
-                    {status.deleteWindows
-                      ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
-                      : status.total
-                        ? "等待 Codex 加载受支持的原生删除功能。"
-                        : "等待连接 Codex 窗口。"}
-                  </small>
-                </>
-              )}
+                ) : (
+                  <>
+                    <small>当前快捷键</small>
+                    <kbd>{(p.session_delete_shortcut || "Delete").split("+").join(" + ")}</kbd>
+                    <small>开启后可录制新的快捷键</small>
+                  </>
+                )}
+              </div>
+              <small>单击会话标题，或用键盘将焦点移到会话上，再按快捷键。</small>
+              <div className="ext-note">
+                <Info />
+                <div>
+                  <small>Codex 会在永久删除前要求确认。</small>
+                  {p.session_delete && (
+                    <small role="status">
+                      {status.deleteWindows
+                        ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
+                        : status.total
+                          ? "等待 Codex 加载原生删除功能。"
+                          : "等待连接 Codex 窗口。"}
+                    </small>
+                  )}
+                </div>
+              </div>
             </section>
           </div>
         )}
@@ -2617,8 +2632,8 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
     }
   }
   return (
-    <div className="ext-shortcut">
-      <span>删除快捷键</span>
+    <>
+      <small>{recording ? "按 Esc 取消录制" : "点击快捷键重新录制"}</small>
       <button
         type="button"
         aria-label="录制删除快捷键"
@@ -2641,10 +2656,10 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
       >
         {recording ? "请按下快捷键…" : value.split("+").join(" + ")}
       </button>
-      <button type="button" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
-        恢复默认
+      <button type="button" className="reset-shortcut" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
+        <RotateCcw />恢复默认
       </button>
-    </div>
+    </>
   );
 }
 
@@ -2766,28 +2781,31 @@ function ImageService({ isolated }: { isolated: boolean }) {
         <div className="ext-heading">
           <ImagePlus />
           <h3>生图工具</h3>
-          <small>{saved?.running
-            ? saved.chatSeen || saved.imageCount ? "已收到 Codex 请求" : "网关运行中，等待 Codex"
-            : saved?.enabled ? "网关未连接" : "未启用"}</small>
           <Toggle label="生图工具" on={!!saved?.enabled}
             set={(on) => run(on ? "image_save" : "image_disable", on)} />
         </div>
+        <small className="gateway-state" role="status">
+          <span className={saved?.running ? "running" : ""}>
+            {saved?.running ? "运行中" : saved?.enabled ? "未连接" : "未启用"}
+          </span>
+          {isolated ? "隔离模式下不可用"
+            : !saved ? (error ? "配置加载失败" : "正在读取配置…")
+            : !saved.enabled ? "为 Codex 的原生生图工具配置图片服务。"
+            : !saved.running ? "保存配置以重新连接网关。"
+            : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
+            : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
+            : "请重启 Codex 并在新对话中尝试生图。"}
+        </small>
+        {error && <small role="alert">{error}</small>}
         {draft && saved && (
           <>
             {saved.error && <small role="alert">{saved.error}</small>}
-            {saved.running && (
-              <small role="status">
-                {saved.imageCount
-                  ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
-                  : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。" : "启用后请重启 Codex，并在新对话中尝试生图。"}
-              </small>
-            )}
             <div className="image-fields">
-              <label>生图 Base URL
+              <label className="field-wide">生图 Base URL
                 <input placeholder="https://api.example.com/v1" spellCheck={false}
                   value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
               </label>
-              <div>
+              <div className="field-wide">
                 <label htmlFor="image-key">API Key</label>
                 <div className="image-secret">
                   <input id="image-key" autoComplete="off" spellCheck={false}
@@ -2807,6 +2825,13 @@ function ImageService({ isolated }: { isolated: boolean }) {
                   {models.map((model) => <option key={model} value={model} />)}
                 </datalist>
               </label>
+              <label>内置 OpenAI 登录方式
+                <select value={draft.apiLogin ? "api" : "chatgpt"}
+                  onChange={(e) => change({ apiLogin: e.target.value === "api" })}>
+                  <option value="chatgpt">ChatGPT 账号</option>
+                  <option value="api">OpenAI API Key</option>
+                </select>
+              </label>
               <label>默认尺寸
                 <input list="image-sizes" placeholder="自动" value={draft.size}
                   onChange={(e) => change({ size: e.target.value })} />
@@ -2822,18 +2847,13 @@ function ImageService({ isolated }: { isolated: boolean }) {
                   <option value="high">高</option>
                 </select>
               </label>
-              <label>内置 OpenAI 的登录方式
-                <select value={draft.apiLogin ? "api" : "chatgpt"}
-                  onChange={(e) => change({ apiLogin: e.target.value === "api" })}>
-                  <option value="chatgpt">ChatGPT 账号</option>
-                  <option value="api">OpenAI API Key</option>
-                </select>
-              </label>
             </div>
-            <small>API Key 模式会优先使用同地址的对话供应商。启停网关或切换登录方式后请重启 Codex。</small>
-            <div className="actions">
-              <button disabled={!ready} onClick={() => run("image_models")}>
-                <RefreshCw />{busy === "image_models" ? "连接中…" : "测试连接并拉取模型"}
+            <small>API Key 模式优先使用同地址的对话供应商。启停网关或切换登录方式后，请重启 Codex。</small>
+            {preview && <img alt="生图测试结果" src={preview} />}
+            {notice && !isolated && <small role="status">{notice}</small>}
+            <div className="ext-footer">
+              <button disabled={!ready} title="测试连接并拉取模型" onClick={() => run("image_models")}>
+                <RefreshCw />{busy === "image_models" ? "连接中…" : "测试连接"}
               </button>
               <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test")}>
                 <ImagePlus />{busy === "image_test" ? "生成中…" : "测试生图"}
@@ -2846,9 +2866,6 @@ function ImageService({ isolated }: { isolated: boolean }) {
           </>
         )}
       </fieldset>
-      {preview && <img alt="生图测试结果" src={preview} />}
-      {error && <small role="alert">{error}</small>}
-      {(notice || isolated) && <small role="status">{isolated ? "隔离模式下不可用" : notice}</small>}
     </section>
   );
 }
@@ -2877,9 +2894,9 @@ function ChatLayoutEditor({
       <div className="ext-heading">
         <MessagesSquare />
         <h3>对话居中</h3>
-        <Toggle on={enabled} set={toggle} />
+        <Toggle label="对话居中" on={enabled} set={toggle} />
       </div>
-      <small>让消息和输入框在工作区内居中，窗口变窄时自动适配。</small>
+      <small>消息与输入框居中显示，随窗口宽度自动适配。</small>
       <div className="chat-diagram" aria-hidden="true">
         <div className="mini-window">
           <div className="mini-nav">
@@ -2948,12 +2965,10 @@ function ChatLayoutEditor({
           </button>
         ))}
       </div>
-      <small className="ext-hint">
-        可输入 320–7680 px，回车或移出输入框自动保存。
-      </small>
+      <small>范围 320–7680 px，回车或移开焦点后自动保存。</small>
       <div className="ext-note">
         <Info />
-        <small>可独立于皮肤使用。开启后，此处的宽度设置优先于 Codex++。</small>
+        <small>可独立于皮肤使用。开启后，宽度设置优先于 Codex++。</small>
       </div>
     </section>
   );
@@ -3033,11 +3048,11 @@ function ProfileEditor({
       }}
     >
       <div className="ext-heading">
-        <PanelLeft />
+        <UserRound />
         <h3>虚拟账号资料</h3>
-        <Toggle on={draft.enabled} set={(enabled) => change({ enabled })} />
+        <Toggle label="虚拟账号资料" on={draft.enabled} set={(enabled) => change({ enabled })} />
       </div>
-      <small>自定义侧栏和账号菜单中的资料，不影响登录身份或订阅。</small>
+      <small>仅更改侧栏和账号菜单的显示，不影响登录或订阅。</small>
       <div className="profile-identity">
         <div className="profile-avatar">
           {draft.avatar ? (
@@ -3115,11 +3130,12 @@ function ProfileEditor({
           <small>同步以上资料和头像。关闭同步或退出时恢复原资料。</small>
         </div>
         <Toggle
+          label="同步到 Codex++"
           on={!!draft.sync_plus}
           set={(sync_plus) => change({ sync_plus })}
         />
       </div>
-      <div className="actions">
+      <div className="ext-footer">
         <div role="status" aria-live="polite">
           <small>
             {JSON.stringify(draft) !== JSON.stringify(initial) && !message
