@@ -860,6 +860,7 @@ function App() {
     [busy, wait] = use(""),
     [rev, tick] = use(0),
     [connection, fields] = use<Dict>({}),
+    [detectedExecutable, setDetectedExecutable] = use(""),
     [launching, setLaunching] = use(false),
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
@@ -985,13 +986,30 @@ function App() {
   async function reload() {
     const data = await api<Model>("overview");
     model(data);
-    const { port, executable } = data.prefs;
-    fields({ port, executable });
+    fields({ executable: data.prefs.executable });
     return data;
   }
   async function check(apply = false) {
     report(await api(apply ? "apply" : "check"));
   }
+  const autoDetect = page === 6 && !m?.macHost && !connection.executable;
+  useEffect(() => {
+    if (!autoDetect) {
+      setDetectedExecutable("");
+      return;
+    }
+    let active = true;
+    api<string | null>("detect_codex")
+      .then((path) => {
+        if (active && path) setDetectedExecutable(path);
+      })
+      .catch(() => {
+        if (active) setDetectedExecutable("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoDetect]);
   useEffect(() => {
     const handler = (e: PromiseRejectionEvent) => {
       toast(String(e.reason));
@@ -1271,16 +1289,7 @@ function App() {
       await api("prefs", connection);
       await reload();
       let result = await api("launch");
-      if (!m?.macHost) {
-        toast("已请求启动 Codex");
-        return;
-      }
-      if (result.restartPid) {
-        report(result);
-        if (!(await confirm(
-          "将正常退出并重新打开 Codex，正在执行的任务可能中断。确认已保存工作并继续？",
-          { title: "重启并接管", kind: "warning" },
-        ))) return;
+      if (m?.macHost && result.restartPid) {
         result = await api("launch", { restartPid: result.restartPid });
       }
       if (enableSkin && result.total && !p.enabled) {
@@ -1711,7 +1720,7 @@ function App() {
             {!status.total && (
               <button className="tip" onClick={() => navigate(6)}>
                 <Plug />
-                尚未连接 Codex，查看启动方式和端口设置
+                尚未连接 Codex，查看连接设置
                 <ChevronRight />
               </button>
             )}
@@ -2376,23 +2385,25 @@ function App() {
             <div className="box">
               <Row
                 title={statusText}
-                desc={status.error || `已识别 ${status.total ?? 0} 个窗口` +
-                  (m.macHost && status.connectedPort ? ` · 端口 ${status.connectedPort}` : "")}
+                desc={status.error || `已识别 ${status.total ?? 0} 个窗口`}
               >
                 <button disabled={launching} onClick={() =>
-                  m.macHost && !m.isolated ? connectHost(true) : settings({ enabled: true }, true)
+                  !m.isolated ? connectHost(true) : settings({ enabled: true }, true)
                 }>
-                  {status.restartPid ? "重启并接管" : "立即接管"}
+                  {launching ? "连接中…" : status.restartPid ? "重启并接管" : "立即接管"}
                 </button>
               </Row>
-              <Row title="自动接管" desc="发现可连接的新窗口后应用当前主题">
+              <Row
+                title="自动接管"
+                desc={m.macHost ? "发现可连接的新窗口后应用当前主题" : "先打开 Codex Skin，再启动 Codex 时自动应用主题。必要时会重新打开一次 Codex。"}
+              >
                 <Toggle
                   on={p.takeover}
                   set={(takeover) => settings({ takeover })}
                 />
               </Row>
               {m.macHost && p.takeover && (
-                <Row title="允许自动重启接管" desc="普通启动的 Codex 未开放端口时，等待 20 秒并检查近期会话活动，再退出并重新打开。可能中断长任务。">
+                <Row title="允许自动重启接管" desc="普通启动的 Codex 无法连接时，等待 20 秒并检查近期会话活动，再退出并重新打开。可能中断长任务。">
                   <Toggle
                     label="允许自动重启接管"
                     on={p.auto_restart}
@@ -2408,23 +2419,12 @@ function App() {
                   />
                 </Row>
               )}
-              <Row
-                title="本机调试端口"
-                desc={m.macHost ? "优先连接此端口。单实例时可自动识别 Codex++ 使用的端口。" : "使用 Codex++ 时，请填写它的实际端口。"}
-              >
-                <input
-                  type="number"
-                  value={connection.port}
-                  onChange={(e) =>
-                    fields({ ...connection, port: +e.target.value })
-                  }
-                />
-              </Row>
               <Row title={m.macHost ? "Codex / ChatGPT 路径" : "原生 Codex 路径"}>
                 <input
                   className="wide"
                   placeholder="留空自动识别"
-                  value={connection.executable}
+                  value={connection.executable || detectedExecutable}
+                  title={connection.executable || detectedExecutable}
                   onChange={(e) =>
                     fields({ ...connection, executable: e.target.value })
                   }
@@ -2444,8 +2444,7 @@ function App() {
             <p>
               {m.macHost
                 ? "路径留空时优先连接正在运行的 Codex。启动新应用时优先使用 Codex.app，其次是 ChatGPT.app。"
-                : "普通启动的 Codex 可能没有开放调试端口。请先自行完全退出 Codex，再从这里启动。"}
-              端口仅用于本机调试，请只在可信设备上使用。
+                : "路径留空时自动识别。若 Codex 已在运行，可点击「重启并接管」。"}
             </p>
           </>
         )}

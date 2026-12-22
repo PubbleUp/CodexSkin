@@ -87,6 +87,8 @@ fn payload(dir: &Path, id: &str, dark: bool, rev: &str) -> anyhow::Result<String
 pub struct Monitor {
     #[cfg(target_os = "macos")]
     pub host: mac_host::Watcher,
+    #[cfg(windows)]
+    pub host: windows_host::Watcher,
     seen: std::collections::HashSet<String>,
     last_port: u16,
     touched: bool,
@@ -164,8 +166,8 @@ impl Monitor {
         let mut error = match &pages {
             #[cfg(target_os = "macos")]
             Err(e) if !state.isolated => e.to_string(),
-            Err(_) => format!("尚未连接调试端口 {port}"),
-            Ok(list) if !list.iter().any(eligible) => format!("端口 {port} 上未找到 Codex 窗口"),
+            Err(_) => "请打开 Codex，等待自动连接".into(),
+            Ok(list) if !list.iter().any(eligible) => "正在等待 Codex 窗口".into(),
             Ok(_) => String::new(),
         };
         let Ok(targets) = pages else {
