@@ -36,6 +36,8 @@ import {
   ArrowUpRight,
   Check,
   ImagePlus,
+  Eye,
+  EyeOff,
   Download,
   Copy,
   Ellipsis,
@@ -2419,6 +2421,7 @@ function App() {
         )}
         {page === 7 && (
           <div className="extensions-grid">
+            <ImageService isolated={m.isolated} />
             <ProfileEditor
               status={status}
               initial={p.profile}
@@ -2642,6 +2645,211 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
         恢复默认
       </button>
     </div>
+  );
+}
+
+type ImageConfig = {
+  baseUrl: string;
+  model: string;
+  size: string;
+  quality: string;
+  apiLogin: boolean;
+  enabled: boolean;
+};
+type ImageStatus = ImageConfig & {
+  running: boolean;
+  hasKey: boolean;
+  error: string;
+  chatSeen: boolean;
+  imageCount: number;
+  lastImage: string | null;
+};
+
+function ImageService({ isolated }: { isolated: boolean }) {
+  const [saved, setSaved] = use<ImageStatus>();
+  const [draft, setDraft] = use<ImageConfig>();
+  const [key, setKey] = use("");
+  const [visible, reveal] = use(false);
+  const [models, setModels] = use<string[]>([]);
+  const [preview, setPreview] = use("");
+  const [busy, setBusy] = use("");
+  const [notice, setNotice] = use("");
+  const [error, setError] = use("");
+
+  function load(value: ImageStatus) {
+    setSaved(value);
+    setDraft(value);
+    setKey("");
+    reveal(false);
+    setError("");
+  }
+  useEffect(() => {
+    api<ImageStatus>("image_status").then(load).catch((e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    if (!saved?.enabled || busy || isolated) return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await api<ImageStatus>("image_status");
+        if (active) setSaved(next);
+      } catch (e) {
+        if (active) setError(String(e));
+      }
+    }, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [saved?.enabled, busy, isolated]);
+
+  function change(patch: Partial<ImageConfig>) {
+    if (!draft) return;
+    if (patch.baseUrl !== undefined) {
+      setModels([]);
+      setKey("");
+    }
+    setDraft({ ...draft, ...patch });
+    setNotice("");
+    setError("");
+    setPreview("");
+  }
+
+  async function run(action: string, enable = false) {
+    if (!saved || !draft || isolated || busy) return;
+    setBusy(action);
+    setError("");
+    setNotice("");
+    setPreview("");
+    try {
+      if (action === "image_test" && !(await confirm(
+        "将向当前生图接口发送一条测试提示词，可能产生一张图片的费用。",
+        { title: "测试生图", okLabel: "生成", cancelLabel: "取消" },
+      ))) return;
+      if (action === "image_clear" && !(await confirm(
+        "关闭生图网关并从系统凭据管理器删除已保存的 API Key？",
+        { title: "清除密钥", okLabel: "清除", cancelLabel: "取消" },
+      ))) return;
+      if (enable && !saved.running && !(await confirm(
+        "Codex Skin 将修改 Codex 的 config.toml，让当前供应商的请求经过本机网关。原生生图的提示词和参考图将发往 " +
+          draft.baseUrl + "，对话转发至原服务。请保持 Codex Skin 运行，启停后重启 Codex。",
+        { title: "启用原生生图", okLabel: "保存并启用", cancelLabel: "取消" },
+      ))) return;
+      const data = { config: { ...draft, enabled: enable }, key };
+      if (action === "image_models") {
+        const items = await api<string[]>(action, data);
+        setModels(items);
+        setNotice(`连接成功，获取到 ${items.length} 个模型`);
+      } else if (action === "image_test") {
+        const result = await api<string>(action, data);
+        setPreview(`data:image/png;base64,${result}`);
+        setNotice("图片接口测试成功。此测试不经过 Codex 对话。");
+      } else {
+        const result = await api<ImageStatus>(action, data);
+        load(result);
+        setNotice(result.enabled !== saved.enabled || (result.running && (!saved.running || saved.apiLogin !== result.apiLogin))
+          ? "已更新网关，请完全退出并重新启动 Codex。"
+          : action === "image_clear" ? "已清除密钥" : "生图配置已保存");
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const hasKey = saved?.hasKey && saved.baseUrl === draft?.baseUrl.trim().replace(/\/+$/, "");
+  const ready = draft?.baseUrl.trim() && (hasKey || key.trim());
+  return (
+    <section className="extension-card image-service" aria-label="生图工具">
+      <fieldset disabled={isolated || !!busy || !saved}>
+        <div className="ext-heading">
+          <ImagePlus />
+          <h3>生图工具</h3>
+          <small>{saved?.running
+            ? saved.chatSeen || saved.imageCount ? "已收到 Codex 请求" : "网关运行中，等待 Codex"
+            : saved?.enabled ? "网关未连接" : "未启用"}</small>
+          <Toggle label="生图工具" on={!!saved?.enabled}
+            set={(on) => run(on ? "image_save" : "image_disable", on)} />
+        </div>
+        {draft && saved && (
+          <>
+            {saved.error && <small role="alert">{saved.error}</small>}
+            {saved.running && (
+              <small role="status">
+                {saved.imageCount
+                  ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
+                  : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。" : "启用后请重启 Codex，并在新对话中尝试生图。"}
+              </small>
+            )}
+            <div className="image-fields">
+              <label>生图 Base URL
+                <input placeholder="https://api.example.com/v1" spellCheck={false}
+                  value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
+              </label>
+              <div>
+                <label htmlFor="image-key">API Key</label>
+                <div className="image-secret">
+                  <input id="image-key" autoComplete="off" spellCheck={false}
+                    type={visible ? "text" : "password"} value={key}
+                    placeholder={hasKey ? "已保存，留空保留" : "输入生图接口密钥"}
+                    onChange={(e) => { setKey(e.target.value); change({}); setModels([]); }} />
+                  <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
+                    {visible ? <EyeOff /> : <Eye />}
+                  </button>
+                  {saved.hasKey && <button title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
+                </div>
+              </div>
+              <label>生图模型
+                <input list="image-models" value={draft.model} placeholder="输入或选择模型"
+                  onChange={(e) => change({ model: e.target.value })} />
+                <datalist id="image-models">
+                  {models.map((model) => <option key={model} value={model} />)}
+                </datalist>
+              </label>
+              <label>默认尺寸
+                <input list="image-sizes" placeholder="自动" value={draft.size}
+                  onChange={(e) => change({ size: e.target.value })} />
+                <datalist id="image-sizes">
+                  {["1024x1024", "1536x1024", "1024x1536"].map((size) => <option key={size} value={size} />)}
+                </datalist>
+              </label>
+              <label>默认质量
+                <select value={draft.quality} onChange={(e) => change({ quality: e.target.value })}>
+                  <option value="">自动</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </select>
+              </label>
+              <label>内置 OpenAI 的登录方式
+                <select value={draft.apiLogin ? "api" : "chatgpt"}
+                  onChange={(e) => change({ apiLogin: e.target.value === "api" })}>
+                  <option value="chatgpt">ChatGPT 账号</option>
+                  <option value="api">OpenAI API Key</option>
+                </select>
+              </label>
+            </div>
+            <small>API Key 模式会优先使用同地址的对话供应商。启停网关或切换登录方式后请重启 Codex。</small>
+            <div className="actions">
+              <button disabled={!ready} onClick={() => run("image_models")}>
+                <RefreshCw />{busy === "image_models" ? "连接中…" : "测试连接并拉取模型"}
+              </button>
+              <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test")}>
+                <ImagePlus />{busy === "image_test" ? "生成中…" : "测试生图"}
+              </button>
+              <button className="primary" disabled={!ready || !draft.model.trim()}
+                onClick={() => run("image_save", saved.enabled)}>
+                <Check />{busy === "image_save" ? "保存中…" : saved.enabled && !saved.running ? "保存并重新连接" : "保存配置"}
+              </button>
+            </div>
+          </>
+        )}
+      </fieldset>
+      {preview && <img alt="生图测试结果" src={preview} />}
+      {error && <small role="alert">{error}</small>}
+      {(notice || isolated) && <small role="status">{isolated ? "隔离模式下不可用" : notice}</small>}
+    </section>
   );
 }
 

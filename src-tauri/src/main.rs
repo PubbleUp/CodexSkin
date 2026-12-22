@@ -50,6 +50,7 @@ async fn catalogs() {
 }
 
 mod connection;
+mod image_gateway;
 #[cfg(target_os = "macos")]
 mod mac_host;
 mod profile_sync;
@@ -359,6 +360,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
+        "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
+            return image_gateway::action(app, state, action, v).await,
         "popup" => {
             let popup = app.state::<tray::Popup>();
             return Ok(
@@ -722,6 +725,7 @@ fn main() {
  let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
+ image_gateway::init(app.handle());
  #[cfg(target_os = "macos")]
  mac_host::on_startup(app.handle());
  let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
@@ -742,6 +746,7 @@ fn main() {
  })
  .build(tauri::generate_context!()).expect("无法启动 Codex Skin")
  .run(|app,event|match event{
+    tauri::RunEvent::Exit => image_gateway::shutdown(app),
     tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
         api.prevent_exit();
         if let Some(w)=app.get_webview_window("main"){let _=w.hide();}

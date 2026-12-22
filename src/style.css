@@ -1504,6 +1504,66 @@ h4 {
   margin-right: auto;
   font-size: 17px;
 }
+.image-service {
+  grid-column: 1 / -1;
+}
+.image-service fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.image-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 18px;
+  margin: 18px 0 12px;
+}
+.image-fields label {
+  display: grid;
+  font-size: 13px;
+  gap: 6px;
+}
+.image-fields :is(input, select, label, div) {
+  min-width: 0;
+  width: 100%;
+}
+.image-secret {
+  display: flex;
+  margin-top: 6px;
+  gap: 4px;
+}
+.image-secret button {
+  flex: none;
+  padding: 0 8px;
+}
+.image-service .actions {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.image-service :is([role="status"], [role="alert"], img) {
+  display: block;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.image-service [role="alert"] {
+  color: var(--danger, #ce534a);
+}
+.image-service img {
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
+}
+@container (max-width: 780px) {
+  .image-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 490px) {
+  .image-fields {
+    grid-template-columns: 1fr;
+  }
+}
 .profile-identity {
   margin: 20px 0 6px;
   padding: 14px;

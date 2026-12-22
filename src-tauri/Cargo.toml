@@ -6,6 +6,11 @@ license="AGPL-3.0-only"
 [build-dependencies]
 tauri-build= { version = "2", features = [] }
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+toml_edit = "0.25"
 tauri-plugin-updater="2.14"
 tauri= {version="2",features= ["tray-icon", "image-png"] }
 tauri-plugin-dialog="2"
