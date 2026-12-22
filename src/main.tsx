@@ -408,8 +408,8 @@ function Swatch({
           placeholder={c}
           onChange={(e) => set(e.target.value)}
         />
-        <button title="恢复默认颜色" onClick={() => set("")}>
-          ↺
+        <button className="icon-button" title="恢复默认颜色" onClick={() => set("")}>
+          <RotateCcw />
         </button>
       </div>
       {alpha && (
@@ -426,12 +426,13 @@ function Swatch({
           />
           <output>{alpha.percent}%</output>
           <button
+            className="icon-button"
             disabled={!alpha.changed}
             title="恢复默认透明度"
             aria-label={"恢复" + alpha.name + "默认透明度"}
             onClick={() => alpha.set()}
           >
-            ↺
+            <RotateCcw />
           </button>
         </div>
       )}
@@ -1565,14 +1566,14 @@ function App() {
             )}
             <div className="heading">
               <h3>日夜切换</h3>
-              <button className="link" onClick={() => navigate(5)}>
+              <button onClick={() => navigate(5)}>
                 壁纸与外观 <ArrowUpRight />
               </button>
             </div>
             {follow}
             <div className="heading">
               <h3>我的主题</h3>
-              <button className="link" onClick={() => navigate(1)}>
+              <button onClick={() => navigate(1)}>
                 查看全部 <ChevronRight />
               </button>
             </div>
@@ -1760,7 +1761,6 @@ function App() {
                     <div className="reset-note" role="status">
                       已恢复默认，保存后生效。
                       <button
-                        className="link"
                         onClick={() => {
                           compare(false);
                           edit(beforeReset);
@@ -1939,11 +1939,12 @@ function App() {
                                     />
                                     <output>{area[field] ?? fallback}px</output>
                                     <button
+                                      className="icon-button"
                                       title={"恢复默认" + label}
                                       disabled={area[field] == null}
                                       onClick={() => set()}
                                     >
-                                      ↺
+                                      <RotateCcw />
                                     </button>
                                   </div>
                                 );
@@ -2327,7 +2328,7 @@ function App() {
             </p>
             <section className="update-panel">
               <Row title="在线更新" desc={"官方正式版 · " + platformLabel}>
-                <button className="link" onClick={() => api("release")}>
+                <button onClick={() => api("release")}>
                   查看发行页 <ArrowUpRight />
                 </button>
               </Row>
@@ -2450,7 +2451,7 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
       >
         {recording ? "请按下快捷键…" : value.split("+").join(" + ")}
       </button>
-      <button type="button" className="link" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
+      <button type="button" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
         恢复默认
       </button>
     </div>
@@ -2548,7 +2549,7 @@ function ChatLayoutEditor({
             onClick={() => commit(w)}
           >
             {["紧凑", "标准", "宽屏"][i]}
-            <small>{w} px</small>
+            <small>{w}</small>
           </button>
         ))}
       </div>
@@ -2681,7 +2682,7 @@ function ProfileEditor({
         {draft.avatar && (
           <button
             type="button"
-            className="remove-avatar"
+            className="icon-button remove-avatar"
             disabled={busy}
             aria-label="移除头像"
             title="移除头像"
