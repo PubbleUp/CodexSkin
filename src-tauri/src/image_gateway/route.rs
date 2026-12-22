@@ -1,0 +1,370 @@
+use super::*;
+use toml_edit::{DocumentMut, Item, TableLike, value};
+
+const JOURNAL: &str = "image-route.json";
+pub(super) const ACTOR: &str = "x-openai-actor-authorization";
+
+#[derive(Serialize, Deserialize)]
+struct LocalAuth {
+    token: String,
+    created_headers: bool,
+    added_auth_flag: bool,
+}
+
+fn has_actor(t: &dyn TableLike) -> bool {
+    ["http_headers", "env_http_headers"].iter().any(|key| {
+        t.get(key)
+            .and_then(Item::as_table_like)
+            .is_some_and(|headers| {
+                headers
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(ACTOR))
+            })
+    })
+}
+
+impl LocalAuth {
+    // Only the loopback provider uses this credential. Keep the upstream login intact.
+    fn install(t: &mut dyn TableLike) -> Result<Option<Self>> {
+        if t.get("requires_openai_auth")
+            .is_some_and(|v| v.as_bool() != Some(false))
+            || has_actor(t)
+        {
+            return Ok(None);
+        }
+        let auth = Self {
+            token: uuid::Uuid::new_v4().to_string(),
+            created_headers: !t.contains_key("http_headers"),
+            added_auth_flag: !t.contains_key("requires_openai_auth"),
+        };
+        if auth.added_auth_flag {
+            t.insert("requires_openai_auth", value(false));
+        }
+        if auth.created_headers {
+            t.insert("http_headers", value(toml_edit::InlineTable::new()));
+        }
+        t.get_mut("http_headers")
+            .and_then(Item::as_table_like_mut)
+            .context("供应商 http_headers 格式无效")?
+            .insert(ACTOR, value(&auth.token));
+        Ok(Some(auth))
+    }
+
+    fn matches(&self, t: &dyn TableLike) -> bool {
+        t.get("http_headers")
+            .and_then(|h| h.get(ACTOR))
+            .and_then(Item::as_str)
+            == Some(&self.token)
+    }
+
+    fn restore(&self, t: &mut dyn TableLike) {
+        if self.matches(t)
+            && let Some(headers) = t.get_mut("http_headers").and_then(Item::as_table_like_mut)
+        {
+            headers.remove(ACTOR);
+            if self.created_headers && headers.is_empty() {
+                t.remove("http_headers");
+            }
+        }
+        if self.added_auth_flag
+            && t.get("requires_openai_auth").and_then(Item::as_bool) == Some(false)
+        {
+            t.remove("requires_openai_auth");
+        }
+    }
+}
+
+// Keep just the fields we own. A full config backup would duplicate unrelated credentials.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Route {
+    path: PathBuf,
+    provider: String,
+    pub original: Option<String>,
+    pub local: String,
+    created_features: bool,
+    added_feature: bool,
+    #[serde(default)]
+    auth: Option<LocalAuth>,
+    #[serde(default)]
+    selection: Option<Selection>,
+    #[serde(default)]
+    pub api_login: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Selection {
+    explicit: bool,
+    profile: Option<String>,
+}
+
+impl Selection {
+    fn scope<'a>(&self, doc: &'a mut DocumentMut) -> Option<&'a mut dyn TableLike> {
+        match &self.profile {
+            Some(id) => doc.get_mut("profiles")?.get_mut(id)?.as_table_like_mut(),
+            None => Some(doc.as_table_mut()),
+        }
+    }
+
+    // A local relay may expose both an OpenAI URL override and a named API provider.
+    // Only switch when an exact, unambiguous match already owns the chat credentials.
+    fn select(doc: &mut DocumentMut) -> Result<Option<Self>> {
+        let Some(original) = doc.get("openai_base_url").and_then(Item::as_str) else {
+            return Ok(None);
+        };
+        let Some(providers) = doc.get("model_providers").and_then(Item::as_table_like) else {
+            return Ok(None);
+        };
+        let mut candidates = providers.iter().filter(|(id, p)| {
+            *id != "openai"
+                && p.get("base_url").and_then(Item::as_str) == Some(original)
+                && p.get("requires_openai_auth")
+                    .is_none_or(|v| v.as_bool() == Some(false))
+                && p.get("wire_api")
+                    .is_none_or(|v| v.as_str() == Some("responses"))
+                && [
+                    "experimental_bearer_token",
+                    "env_key",
+                    "auth",
+                    "credential_file",
+                    "http_headers",
+                    "env_http_headers",
+                ]
+                .iter()
+                .any(|key| p.get(key).is_some())
+        });
+        let Some((id, _)) = candidates.next() else {
+            return Ok(None);
+        };
+        ensure!(
+            candidates.next().is_none(),
+            "有多个同地址的 API 供应商，请先在 Codex 中选择对话供应商"
+        );
+        let name = id.to_owned();
+        drop(candidates);
+        let profile = doc
+            .get("profile")
+            .and_then(Item::as_str)
+            .filter(|id| {
+                doc.get("profiles")
+                    .and_then(|p| p.get(id))
+                    .and_then(|p| p.get("model_provider"))
+                    .is_some()
+            })
+            .map(str::to_owned);
+        let mut selected = Self {
+            explicit: false,
+            profile,
+        };
+        let scope = selected.scope(doc).context("无法读取当前供应商设置")?;
+        selected.explicit = scope.contains_key("model_provider");
+        replace(scope, "model_provider", &name);
+        Ok(Some(selected))
+    }
+}
+
+fn parse(text: &str) -> Result<DocumentMut> {
+    text.parse()
+        .map_err(|_| anyhow::anyhow!("Codex config.toml 解析失败，请先检查配置"))
+}
+
+fn table<'a>(doc: &'a mut DocumentMut, provider: &str) -> Result<&'a mut dyn TableLike> {
+    if provider == "openai" {
+        return Ok(doc.as_table_mut());
+    }
+    doc.get_mut("model_providers")
+        .and_then(|p| p.get_mut(provider))
+        .and_then(Item::as_table_like_mut)
+        .context("当前 Codex 供应商没有独立配置，无法启用网关")
+}
+
+fn url_key(provider: &str) -> &'static str {
+    if provider == "openai" {
+        "openai_base_url"
+    } else {
+        "base_url"
+    }
+}
+
+fn replace(t: &mut dyn TableLike, key: &str, url: &str) {
+    let mut item = value(url);
+    if let Some(previous) = t.get(key).and_then(Item::as_value) {
+        *item.as_value_mut().unwrap().decor_mut() = previous.decor().clone();
+    }
+    t.insert(key, item);
+}
+
+fn commit(path: &Path, before: &str, doc: DocumentMut) -> Result<()> {
+    let mut text = doc.to_string();
+    if before.contains("\r\n") {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    if text != before {
+        ensure!(
+            fs::read_to_string(path)? == before,
+            "Codex 配置已被其他程序修改，请重试"
+        );
+        settings::atomic_write(path, text.as_bytes())?;
+    }
+    Ok(())
+}
+
+impl Route {
+    pub fn install(dir: &Path, path: &Path, port: u16, api_login: bool) -> Result<Self> {
+        let path = path
+            .canonicalize()
+            .context("找不到 Codex config.toml，请先运行 Codex 完成配置")?;
+        let before = fs::read_to_string(&path)?;
+        let mut doc = parse(&before)?;
+        let selection = if api_login && active(&doc) == "openai" {
+            Selection::select(&mut doc)?
+        } else {
+            None
+        };
+        let provider = active(&doc).to_owned();
+        let feature = doc.get("features").and_then(|t| t.get("image_generation"));
+        ensure!(
+            feature.is_none_or(|v| v.as_bool() == Some(true)),
+            "Codex 已禁用原生生图，请先启用 features.image_generation"
+        );
+        let mut route = Self {
+            path,
+            provider,
+            original: None,
+            local: format!(
+                "http://127.0.0.1:{port}/codex-skin/{}/v1",
+                uuid::Uuid::new_v4()
+            ),
+            created_features: !doc.contains_key("features"),
+            added_feature: feature.is_none(),
+            auth: None,
+            selection,
+            api_login,
+        };
+        if route.added_feature {
+            if route.created_features {
+                doc["features"] = toml_edit::table();
+            }
+            doc["features"]
+                .as_table_like_mut()
+                .context("features 配置无效")?
+                .insert("image_generation", value(true));
+        }
+        let t = table(&mut doc, &route.provider)?;
+        let key = url_key(&route.provider);
+        if let Some(item) = t.get(key) {
+            let original = item.as_str().context("供应商地址无效")?;
+            let url = checked_url(original)?;
+            ensure!(
+                !url.path().contains("/codex-skin/"),
+                "原配置已指向 Codex Skin，请先恢复原供应商地址"
+            );
+            route.original = Some(original.into());
+        } else {
+            ensure!(route.provider == "openai", "供应商缺少 base_url");
+            ensure!(
+                std::env::var_os("OPENAI_BASE_URL").is_none(),
+                "检测到 OPENAI_BASE_URL，请先在 Codex 配置中明确原始地址"
+            );
+        }
+        replace(t, key, &route.local);
+        if route.provider != "openai" {
+            route.auth = LocalAuth::install(t)?;
+        }
+        let journal = dir.join(JOURNAL);
+        ensure!(!journal.exists(), "上次网关配置尚未恢复");
+        settings::atomic_write(&journal, &serde_json::to_vec(&route)?)?;
+        if let Err(e) = commit(&route.path, &before, doc) {
+            let _ = fs::remove_file(journal);
+            return Err(e);
+        }
+        Ok(route)
+    }
+
+    pub fn needs_api_provider(&self) -> bool {
+        self.api_login && self.provider == "openai"
+    }
+
+    pub fn local_token(&self) -> Option<&str> {
+        self.auth.as_ref().map(|auth| auth.token.as_str())
+    }
+
+    pub fn matches(&self) -> bool {
+        fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|s| parse(&s).ok())
+            .is_some_and(|mut doc| {
+                active(&doc) == self.provider
+                    && doc
+                        .get("features")
+                        .and_then(|f| f.get("image_generation"))
+                        .and_then(Item::as_bool)
+                        == Some(true)
+                    && table(&mut doc, &self.provider).is_ok_and(|t| {
+                        t.get(url_key(&self.provider)).and_then(Item::as_str) == Some(&self.local)
+                            && self.auth.as_ref().is_none_or(|auth| {
+                                auth.matches(t)
+                                    && t.get("requires_openai_auth").and_then(Item::as_bool)
+                                        == Some(false)
+                            })
+                    })
+            })
+    }
+
+    pub fn recover(dir: &Path, config: &Path) -> Result<()> {
+        let journal = dir.join(JOURNAL);
+        if !journal.try_exists()? {
+            return Ok(());
+        }
+        let route: Self = serde_json::from_slice(&fs::read(&journal)?)?;
+        ensure!(
+            config.canonicalize()? == route.path,
+            "Codex 配置路径已改变，请使用原 CODEX_HOME 恢复网关"
+        );
+        let before = fs::read_to_string(&route.path)?;
+        let mut doc = parse(&before)?;
+        if let Ok(t) = table(&mut doc, &route.provider) {
+            if let Some(auth) = &route.auth {
+                auth.restore(t);
+            }
+            let key = url_key(&route.provider);
+            if t.get(key).and_then(Item::as_str) == Some(&route.local) {
+                if let Some(url) = route.original {
+                    replace(t, key, &url);
+                } else {
+                    t.remove(key);
+                }
+            }
+        }
+        if let Some(selection) = route.selection
+            && let Some(scope) = selection.scope(&mut doc)
+            && scope.get("model_provider").and_then(Item::as_str) == Some(&route.provider)
+        {
+            if selection.explicit {
+                replace(scope, "model_provider", "openai");
+            } else {
+                scope.remove("model_provider");
+            }
+        }
+        if route.added_feature
+            && let Some(features) = doc.get_mut("features").and_then(Item::as_table_like_mut)
+            && features.get("image_generation").and_then(Item::as_bool) == Some(true)
+        {
+            features.remove("image_generation");
+            if route.created_features && features.is_empty() {
+                doc.remove("features");
+            }
+        }
+        commit(&route.path, &before, doc)?;
+        fs::remove_file(journal)?;
+        Ok(())
+    }
+}
+
+fn active(doc: &DocumentMut) -> &str {
+    doc.get("profile")
+        .and_then(Item::as_str)
+        .and_then(|id| doc.get("profiles")?.get(id)?.get("model_provider"))
+        .or_else(|| doc.get("model_provider"))
+        .and_then(Item::as_str)
+        .unwrap_or("openai")
+}

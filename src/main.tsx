@@ -1,9 +1,15 @@
 import packageInfo from "../package.json";
 import { getPalette } from "./palette.js";
-import React, { useState as use, useEffect, useRef } from "react";
+import React, {
+  useState as use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save, confirm } from "@tauri-apps/plugin-dialog";
 import {
   House,
@@ -30,8 +36,14 @@ import {
   ArrowUpRight,
   Check,
   ImagePlus,
+  Eye,
+  EyeOff,
   Download,
   Copy,
+  Ellipsis,
+  FileArchive,
+  HardDriveDownload,
+  X,
   Trash2,
   Plus,
   ArrowUp,
@@ -41,6 +53,7 @@ import {
   Power,
   CloudDownload,
   PanelLeft,
+  UserRound,
 } from "lucide-react";
 import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
@@ -57,12 +70,18 @@ type Model = {
   prefs: Dict;
   dark: boolean;
   auto: boolean;
+  macHost: boolean;
   dir: string;
   isolated: boolean;
   smoke: boolean;
 };
 const api = <T = any,>(action: string, data: Dict = {}) =>
   invoke<T>("api", { action, data });
+const packageFilter = { name: "主题包", extensions: ["zip", "cskin", "dreamskin"] };
+const wallpaperFilter = {
+  name: "图片与视频",
+  extensions: ["jpg", "jpeg", "png", "gif", "bmp", "webp", "mp4", "webm", "heic", "tiff", "tif"],
+};
 const pages = [
   "首页",
   "我的主题",
@@ -408,8 +427,8 @@ function Swatch({
           placeholder={c}
           onChange={(e) => set(e.target.value)}
         />
-        <button title="恢复默认颜色" onClick={() => set("")}>
-          ↺
+        <button className="icon-button" title="恢复默认颜色" onClick={() => set("")}>
+          <RotateCcw />
         </button>
       </div>
       {alpha && (
@@ -426,12 +445,13 @@ function Swatch({
           />
           <output>{alpha.percent}%</output>
           <button
+            className="icon-button"
             disabled={!alpha.changed}
             title="恢复默认透明度"
             aria-label={"恢复" + alpha.name + "默认透明度"}
             onClick={() => alpha.set()}
           >
-            ↺
+            <RotateCcw />
           </button>
         </div>
       )}
@@ -725,7 +745,106 @@ function EditorTools({
     </>
   );
 }
+function ThemeMenu({
+  name,
+  children,
+}: {
+  name: string;
+  children: React.ReactNode;
+}) {
+  const [shown, show] = use(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  function close() {
+    show(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const button = trigger.current!,
+      panel = menu.current!;
+    const rect = button.getBoundingClientRect();
+    const below = innerHeight - rect.bottom - 14;
+    const above = rect.top - 14;
+    const up = below < panel.offsetHeight && above > below;
+    panel.style.maxHeight = `${up ? above : below}px`;
+    panel.style.top = `${up ? rect.top - panel.offsetHeight - 6 : rect.bottom + 6}px`;
+    panel.style.left = `${Math.max(8, rect.right - panel.offsetWidth)}px`;
+    panel.querySelector("button")?.focus({ preventScroll: true });
+    function dismiss(event: Event) {
+      const target = event.target as Node;
+      if (!button.contains(target) && !panel.contains(target)) show(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [shown]);
+  return (
+    <>
+      <button
+        ref={trigger}
+        className="icon-button theme-more"
+        title="更多操作"
+        aria-label={`${name}的更多操作`}
+        aria-haspopup="menu"
+        aria-expanded={shown}
+        onClick={() => show(!shown)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            show(true);
+          }
+        }}
+      >
+        <Ellipsis />
+      </button>
+      {shown && (
+        <div
+          ref={menu}
+          className="theme-menu"
+          role="menu"
+          aria-label={name}
+          onClick={(e) => {
+            if ((e.target as Element).closest("button")) close();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" || e.key === "Tab") {
+              if (e.key === "Escape") e.preventDefault();
+              close();
+              return;
+            }
+            const items = Array.from(
+              e.currentTarget.querySelectorAll("button"),
+            );
+            const i = items.indexOf(e.target as HTMLButtonElement);
+            const next: Record<string, number> = {
+              ArrowDown: (i + 1) % items.length,
+              ArrowUp: (i + items.length - 1) % items.length,
+              Home: 0,
+              End: items.length - 1,
+            };
+            if (Object.hasOwn(next, e.key)) {
+              e.preventDefault();
+              items[next[e.key]].focus();
+            }
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </>
+  );
+}
+
 function App() {
+  const searchInput = useRef<HTMLInputElement>(null);
   const [m, model] = use<Model>(),
     [page, go] = use(0),
     [status, report] = use<Dict>({}),
@@ -741,6 +860,7 @@ function App() {
     [busy, wait] = use(""),
     [rev, tick] = use(0),
     [connection, fields] = use<Dict>({}),
+    [launching, setLaunching] = use(false),
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
   const platformLabel = "PubbleUp / CodexSkin";
@@ -865,7 +985,8 @@ function App() {
   async function reload() {
     const data = await api<Model>("overview");
     model(data);
-    fields(data.prefs);
+    const { port, executable } = data.prefs;
+    fields({ port, executable });
     return data;
   }
   async function check(apply = false) {
@@ -1143,6 +1264,35 @@ function App() {
     await reload();
     await check(manual);
   }
+  async function connectHost(enableSkin: boolean) {
+    if (launching) return;
+    setLaunching(true);
+    try {
+      await api("prefs", connection);
+      await reload();
+      let result = await api("launch");
+      if (!m?.macHost) {
+        toast("已请求启动 Codex");
+        return;
+      }
+      if (result.restartPid) {
+        report(result);
+        if (!(await confirm(
+          "将正常退出并重新打开 Codex，正在执行的任务可能中断。确认已保存工作并继续？",
+          { title: "重启并接管", kind: "warning" },
+        ))) return;
+        result = await api("launch", { restartPid: result.restartPid });
+      }
+      if (enableSkin && result.total && !p.enabled) {
+        await api("prefs", { enabled: true });
+        result = await api("apply");
+      }
+      report(result);
+      toast(result.error || (result.total ? "已连接 Codex" : "等待 Codex 窗口"));
+    } finally {
+      setLaunching(false);
+    }
+  }
   async function apply(id: string) {
     await settings({ enabled: true, selected: id, follow: false }, true);
     toast("已设置手动主题");
@@ -1215,27 +1365,9 @@ function App() {
       wait("");
     }
   }
-  async function choose(create = false) {
-    const f = await open({
-      filters: [
-        {
-          name: "图片与视频",
-          extensions: [
-            "jpg",
-            "jpeg",
-            "png",
-            "gif",
-            "bmp",
-            "webp",
-            "mp4",
-            "webm",
-            "heic",
-            "tiff",
-            "tif",
-          ],
-        },
-      ],
-    });
+  async function choose(create = false, dropped?: string) {
+    const request = version.current;
+    const f = dropped ?? await open({ filters: [wallpaperFilter] });
     if (!f) return;
     if (create) {
       const name = f
@@ -1250,6 +1382,7 @@ function App() {
       await openEditor(id);
     } else {
       const s = await api("choose", { path: f });
+      if (request !== version.current) return;
       compare(false);
       media(s);
       file(f);
@@ -1297,25 +1430,10 @@ function App() {
     }
     toast(message + (merged ? `，合并 ${merged} 个旧版记录` : ""));
   }
-  async function importFile(plus = false) {
-    const f = await open(
-      plus
-        ? { directory: true, title: "选择 Codex++ 的 dream-skin/themes 文件夹" }
-        : {
-            filters: [
-              { name: "主题包", extensions: ["zip", "cskin", "dreamskin"] },
-            ],
-          },
-    );
+  async function importFile(dropped?: string) {
+    const f = dropped ?? await open({ filters: [packageFilter] });
     if (!f) return;
     await task("正在导入并更新主题…", async () => {
-      if (plus) {
-        const count = await api("plus", { path: f });
-        await reload();
-        tick((v) => v + 1);
-        toast(`已复制 ${count} 个主题`);
-        return;
-      }
       const imported = await api<ImportedTheme>(
         "import",
         { path: f },
@@ -1326,6 +1444,31 @@ function App() {
       importNotice(imported);
     });
   }
+  const [dragging, setDragging] = use(false);
+  const dropTarget = busy || saving || dialog ? null
+    : page === 1 ? packageFilter
+    : page === 2 || page === 5 ? wallpaperFilter : null;
+  useEffect(() => {
+    if (!dropTarget) return;
+    let live = true;
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (!live) return;
+      setDragging(payload.type === "enter" || payload.type === "over");
+      if (payload.type !== "drop") return;
+      if (payload.paths.length !== 1) return toast("请一次拖入一个文件");
+      const [path] = payload.paths;
+      if (!dropTarget.extensions.some((ext) => path.toLowerCase().endsWith(`.${ext}`))) {
+        return toast(`请拖入${dropTarget.name}文件（${dropTarget.extensions.join("、")}）`);
+      }
+      if (dropTarget === packageFilter) void importFile(path);
+      else void task("正在读取壁纸…", () => choose(false, path));
+    });
+    return () => {
+      live = false;
+      setDragging(false);
+      unlisten.then((stop) => stop());
+    };
+  }, [dropTarget]);
   async function exportFile(id: string, full: boolean) {
     const ext = full ? "cskin" : "zip";
     const f = await save({
@@ -1454,17 +1597,24 @@ function App() {
       )}
     </div>
   );
+  const visibleThemes =
+    page === 1
+      ? themes.filter(
+          (t) =>
+            t.name.toLowerCase().includes(query.toLowerCase()) &&
+            (category === "全部" || t.builtin === (category === "内置")),
+        )
+      : [];
   const actions = (
     <div className="actions">
       <button onClick={() => choose(true)} className="primary">
         <Plus />
         新建主题
       </button>
-      <button onClick={() => importFile()}>
+      <button onClick={() => importFile()} disabled={!!busy} title="选择主题包，或将主题包拖入此页">
         <Download />
         导入包
       </button>
-      <button onClick={() => importFile(true)}>从 Codex++ 复制</button>
     </div>
   );
   if (!m) return <div className="loading">{msg || "正在打开主题库…"}</div>;
@@ -1502,11 +1652,13 @@ function App() {
       </nav>
       <main
         className={
-          page === 2
-            ? "editor-page"
-            : page === 3 || page === 4
-              ? "catalog-page"
-              : undefined
+          page === 1
+            ? "themes-page"
+            : page === 2
+              ? "editor-page"
+              : page === 3 || page === 4
+                ? "catalog-page"
+                : undefined
         }
       >
         <header>
@@ -1565,19 +1717,19 @@ function App() {
             )}
             <div className="heading">
               <h3>日夜切换</h3>
-              <button className="link" onClick={() => navigate(5)}>
+              <button onClick={() => navigate(5)}>
                 壁纸与外观 <ArrowUpRight />
               </button>
             </div>
             {follow}
             <div className="heading">
               <h3>我的主题</h3>
-              <button className="link" onClick={() => navigate(1)}>
+              <button onClick={() => navigate(1)}>
                 查看全部 <ChevronRight />
               </button>
             </div>
-            <div className="grid">
-              {themes.slice(0, 3).map((t) => (
+            <div className="grid home-themes">
+              {themes.slice(0, 7).map((t) => (
                 <button
                   className="tile"
                   key={t.id}
@@ -1585,7 +1737,7 @@ function App() {
                 >
                   <Art id={t.id} rev={rev} />
                   <b>
-                    {t.name}
+                    <span title={t.name}>{t.name}</span>
                     {t.id === active && <Check />}
                   </b>
                 </button>
@@ -1599,54 +1751,86 @@ function App() {
         )}
         {page === 1 && (
           <>
-            <div className="actions">
-              {["全部", "内置", "自定义"].map((v) => (
-                <button
-                  className={category === v ? "selected" : ""}
-                  key={v}
-                  onClick={() => filter(v)}
-                >
-                  {v}
-                </button>
-              ))}
-              <input
-                placeholder="搜索我的主题"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
+            <div className="theme-toolbar">
+              <div className="tabs" role="group" aria-label="主题来源">
+                {["全部", "内置", "自定义"].map((v) => (
+                  <button
+                    aria-pressed={category === v}
+                    className={category === v ? "selected" : ""}
+                    key={v}
+                    onClick={() => filter(v)}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+              <div className="theme-search">
+                <Search />
+                <input
+                  ref={searchInput}
+                  aria-label="搜索我的主题"
+                  placeholder="搜索我的主题"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+                {query && (
+                  <button
+                    className="icon-button"
+                    title="清空搜索"
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      search("");
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    <X />
+                  </button>
+                )}
+              </div>
             </div>
+            {!visibleThemes.length && (
+              <div className="theme-empty" role="status">
+                <Search />
+                {query ? "未找到匹配的主题" : "暂无主题"}
+              </div>
+            )}
             <div className="grid">
-              {themes
-                .filter(
-                  (t) =>
-                    t.name.toLowerCase().includes(query.toLowerCase()) &&
-                    (category === "全部" ||
-                      t.builtin === (category === "内置")),
-                )
-                .map((t) => (
-                  <section className="card" key={t.id}>
-                    <button className="cover" onClick={() => openEditor(t.id)}>
-                      <Art id={t.id} rev={rev} />
-                    </button>
-                    <div>
-                      <b>
-                        {t.name} {t.id === active && "✓"}
-                      </b>
-                      <small>
-                        {t.builtin ? "内置" : "自定义"} ·{" "}
-                        {t.appearance === "light"
-                          ? "浅色"
-                          : t.appearance === "dark"
-                            ? "深色"
-                            : "自动"}
-                      </small>
-                      <div className="actions">
-                        <button className="primary" onClick={() => apply(t.id)}>
-                          应用
-                        </button>
-                        <button onClick={() => openEditor(t.id)}>编辑</button>
+              {visibleThemes.map((t) => (
+                <section className="card" key={t.id}>
+                  <button
+                    className="cover"
+                    aria-label={`编辑${t.name}`}
+                    onClick={() => openEditor(t.id)}
+                  >
+                    <Art id={t.id} rev={rev} />
+                  </button>
+                  <div>
+                    <div className="row">
+                      <b title={t.name}>{t.name}</b>
+                      {t.id === active && p.enabled && (
+                        <span className="theme-current">
+                          <Check />
+                          使用中
+                        </span>
+                      )}
+                    </div>
+                    <small>
+                      {t.builtin ? "内置" : "自定义"} ·{" "}
+                      {t.appearance === "light"
+                        ? "浅色"
+                        : t.appearance === "dark"
+                          ? "深色"
+                          : "自动"}
+                    </small>
+                    <div className="actions">
+                      <button className="accent" onClick={() => apply(t.id)}>
+                        应用
+                      </button>
+                      <button onClick={() => openEditor(t.id)}>编辑</button>
+                      <ThemeMenu name={t.name}>
                         <button
-                          title="复制"
+                          role="menuitem"
+                          tabIndex={-1}
                           onClick={async () =>
                             persist(true, false, {
                               ...(await api("load", { id: t.id })),
@@ -1655,37 +1839,49 @@ function App() {
                           }
                         >
                           <Copy />
+                          复制主题
+                        </button>
+                        <hr />
+                        <button
+                          role="menuitem"
+                          tabIndex={-1}
+                          onClick={() => exportFile(t.id, true)}
+                        >
+                          <HardDriveDownload />
+                          完整备份<span>.cskin</span>
+                        </button>
+                        <button
+                          role="menuitem"
+                          tabIndex={-1}
+                          onClick={() => exportFile(t.id, false)}
+                        >
+                          <FileArchive />
+                          导出 ZIP<span>.zip</span>
                         </button>
                         {!t.builtin && (
-                          <button
-                            title="删除"
-                            onClick={async () => {
-                              if (await confirm("删除「" + t.name + "」？")) {
-                                await api("delete", { id: t.id });
-                                await reload();
-                              }
-                            }}
-                          >
-                            <Trash2 />
-                          </button>
+                          <>
+                            <hr />
+                            <button
+                              role="menuitem"
+                              tabIndex={-1}
+                              className="theme-delete"
+                              onClick={async () => {
+                                if (await confirm("删除「" + t.name + "」？")) {
+                                  await api("delete", { id: t.id });
+                                  await reload();
+                                }
+                              }}
+                            >
+                              <Trash2 />
+                              删除主题
+                            </button>
+                          </>
                         )}
-                      </div>
-                      <button
-                        className="link"
-                        onClick={() => exportFile(t.id, true)}
-                      >
-                        完整备份
-                      </button>
-                      　
-                      <button
-                        className="link"
-                        onClick={() => exportFile(t.id, false)}
-                      >
-                        导出 ZIP
-                      </button>
+                      </ThemeMenu>
                     </div>
-                  </section>
-                ))}
+                  </div>
+                </section>
+              ))}
             </div>
           </>
         )}
@@ -1693,7 +1889,7 @@ function App() {
           <>
             <div className="tools">
               {themeSelect(draft.id, (id) => openEditor(id, page))}
-              <button onClick={() => choose()}>
+              <button onClick={() => choose()} disabled={!!busy || saving} title="选择壁纸，或将图片或视频拖入此页">
                 <ImagePlus />
                 更换壁纸
               </button>
@@ -1760,7 +1956,6 @@ function App() {
                     <div className="reset-note" role="status">
                       已恢复默认，保存后生效。
                       <button
-                        className="link"
                         onClick={() => {
                           compare(false);
                           edit(beforeReset);
@@ -1939,11 +2134,12 @@ function App() {
                                     />
                                     <output>{area[field] ?? fallback}px</output>
                                     <button
+                                      className="icon-button"
                                       title={"恢复默认" + label}
                                       disabled={area[field] == null}
                                       onClick={() => set()}
                                     >
-                                      ↺
+                                      <RotateCcw />
                                     </button>
                                   </div>
                                 );
@@ -2180,10 +2376,13 @@ function App() {
             <div className="box">
               <Row
                 title={statusText}
-                desc={status.error || `已识别 ${status.total} 个窗口`}
+                desc={status.error || `已识别 ${status.total ?? 0} 个窗口` +
+                  (m.macHost && status.connectedPort ? ` · 端口 ${status.connectedPort}` : "")}
               >
-                <button onClick={() => settings({ enabled: true }, true)}>
-                  立即接管
+                <button disabled={launching} onClick={() =>
+                  m.macHost && !m.isolated ? connectHost(true) : settings({ enabled: true }, true)
+                }>
+                  {status.restartPid ? "重启并接管" : "立即接管"}
                 </button>
               </Row>
               <Row title="自动接管" desc="发现可连接的新窗口后应用当前主题">
@@ -2192,9 +2391,26 @@ function App() {
                   set={(takeover) => settings({ takeover })}
                 />
               </Row>
+              {m.macHost && p.takeover && (
+                <Row title="允许自动重启接管" desc="普通启动的 Codex 未开放端口时，等待 20 秒并检查近期会话活动，再退出并重新打开。可能中断长任务。">
+                  <Toggle
+                    label="允许自动重启接管"
+                    on={p.auto_restart}
+                    set={(auto_restart) => settings({ auto_restart })}
+                  />
+                </Row>
+              )}
+              {m.macHost && (
+                <Row title="随 Codex Skin 启动应用" desc="打开 Codex Skin 时，如果 Codex 尚未运行，自动启动并连接。">
+                  <Toggle
+                    on={p.launch_host}
+                    set={(launch_host) => settings({ launch_host })}
+                  />
+                </Row>
+              )}
               <Row
                 title="本机调试端口"
-                desc="使用 Codex++ 时，请填写它的实际端口。"
+                desc={m.macHost ? "优先连接此端口。单实例时可自动识别 Codex++ 使用的端口。" : "使用 Codex++ 时，请填写它的实际端口。"}
               >
                 <input
                   type="number"
@@ -2204,7 +2420,7 @@ function App() {
                   }
                 />
               </Row>
-              <Row title="原生 Codex 路径">
+              <Row title={m.macHost ? "Codex / ChatGPT 路径" : "原生 Codex 路径"}>
                 <input
                   className="wide"
                   placeholder="留空自动识别"
@@ -2215,27 +2431,27 @@ function App() {
                 />
               </Row>
               <div className="actions">
-                <button onClick={() => settings(connection)}>保存连接</button>
+                <button disabled={launching} onClick={() => settings(connection)}>保存连接</button>
                 <button
                   className="primary"
-                  onClick={async () => {
-                    await settings(connection);
-                    await api("launch");
-                    toast("已请求启动 Codex");
-                  }}
+                  disabled={launching}
+                  onClick={() => connectHost(false)}
                 >
-                  启动原生 Codex
+                  {launching ? "连接中…" : m.macHost ? "启动并连接" : "启动原生 Codex"}
                 </button>
               </div>
             </div>
             <p>
-              普通启动的 Codex 可能没有开放调试端口。请先自行完全退出
-              Codex，再从这里启动。端口仅用于本机调试，请只在可信设备上使用。连接检查仅识别开放该端口的窗口。
+              {m.macHost
+                ? "路径留空时优先连接正在运行的 Codex。启动新应用时优先使用 Codex.app，其次是 ChatGPT.app。"
+                : "普通启动的 Codex 可能没有开放调试端口。请先自行完全退出 Codex，再从这里启动。"}
+              端口仅用于本机调试，请只在可信设备上使用。
             </p>
           </>
         )}
         {page === 7 && (
           <div className="extensions-grid">
+            <ImageService isolated={m.isolated} />
             <ProfileEditor
               status={status}
               initial={p.profile}
@@ -2258,23 +2474,37 @@ function App() {
                   set={(session_delete) => settings({ session_delete }, true)}
                 />
               </div>
-              <small>单击侧栏会话标题，或用键盘聚焦会话后，按快捷键打开删除确认。</small>
-              {p.session_delete && (
-                <>
+              <small>选中侧栏会话后，按快捷键打开删除确认。</small>
+              <div className="shortcut-panel">
+                {p.session_delete ? (
                   <DeleteShortcut
                     value={p.session_delete_shortcut || "Delete"}
                     save={(session_delete_shortcut) => settings({ session_delete_shortcut }, true)}
                   />
-                  <small>永久删除前将由 Codex 弹出确认窗口。</small>
-                  <small role="status">
-                    {status.deleteWindows
-                      ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
-                      : status.total
-                        ? "等待 Codex 加载受支持的原生删除功能。"
-                        : "等待连接 Codex 窗口。"}
-                  </small>
-                </>
-              )}
+                ) : (
+                  <>
+                    <small>当前快捷键</small>
+                    <kbd>{(p.session_delete_shortcut || "Delete").split("+").join(" + ")}</kbd>
+                    <small>开启后可录制新的快捷键</small>
+                  </>
+                )}
+              </div>
+              <small>单击会话标题，或用键盘将焦点移到会话上，再按快捷键。</small>
+              <div className="ext-note">
+                <Info />
+                <div>
+                  <small>Codex 会在永久删除前要求确认。</small>
+                  {p.session_delete && (
+                    <small role="status">
+                      {status.deleteWindows
+                        ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
+                        : status.total
+                          ? "等待 Codex 加载原生删除功能。"
+                          : "等待连接 Codex 窗口。"}
+                    </small>
+                  )}
+                </div>
+              </div>
             </section>
           </div>
         )}
@@ -2327,7 +2557,7 @@ function App() {
             </p>
             <section className="update-panel">
               <Row title="在线更新" desc={"官方正式版 · " + platformLabel}>
-                <button className="link" onClick={() => api("release")}>
+                <button onClick={() => api("release")}>
                   查看发行页 <ArrowUpRight />
                 </button>
               </Row>
@@ -2376,6 +2606,11 @@ function App() {
           </div>
         )}
       </main>
+      {dragging && dropTarget && (
+        <div className="file-drop" role="status">
+          {dropTarget === packageFilter ? "松开以导入主题包" : "松开以更换壁纸"}
+        </div>
+      )}
       {dialog && (
         <div className="shade" onClick={() => preview(undefined)}>
           <section onClick={(e) => e.stopPropagation()}>
@@ -2426,8 +2661,8 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
     }
   }
   return (
-    <div className="ext-shortcut">
-      <span>删除快捷键</span>
+    <>
+      <small>{recording ? "按 Esc 取消录制" : "点击快捷键重新录制"}</small>
       <button
         type="button"
         aria-label="录制删除快捷键"
@@ -2450,10 +2685,217 @@ function DeleteShortcut({ value, save }: { value: string; save: (key: string) =>
       >
         {recording ? "请按下快捷键…" : value.split("+").join(" + ")}
       </button>
-      <button type="button" className="link" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
-        恢复默认
+      <button type="button" className="reset-shortcut" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
+        <RotateCcw />恢复默认
       </button>
-    </div>
+    </>
+  );
+}
+
+type ImageConfig = {
+  baseUrl: string;
+  model: string;
+  size: string;
+  quality: string;
+  apiLogin: boolean;
+  enabled: boolean;
+};
+type ImageStatus = ImageConfig & {
+  running: boolean;
+  hasKey: boolean;
+  error: string;
+  chatSeen: boolean;
+  imageCount: number;
+  lastImage: string | null;
+};
+
+function ImageService({ isolated }: { isolated: boolean }) {
+  const [saved, setSaved] = use<ImageStatus>();
+  const [draft, setDraft] = use<ImageConfig>();
+  const [key, setKey] = use("");
+  const [visible, reveal] = use(false);
+  const [models, setModels] = use<string[]>([]);
+  const [preview, setPreview] = use("");
+  const [busy, setBusy] = use("");
+  const [notice, setNotice] = use("");
+  const [error, setError] = use("");
+
+  function load(value: ImageStatus) {
+    setSaved(value);
+    setDraft(value);
+    setKey("");
+    reveal(false);
+    setError("");
+  }
+  useEffect(() => {
+    api<ImageStatus>("image_status").then(load).catch((e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    if (!saved?.enabled || busy || isolated) return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await api<ImageStatus>("image_status");
+        if (active) setSaved(next);
+      } catch (e) {
+        if (active) setError(String(e));
+      }
+    }, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [saved?.enabled, busy, isolated]);
+
+  function change(patch: Partial<ImageConfig>) {
+    if (!draft) return;
+    if (patch.baseUrl !== undefined) {
+      setModels([]);
+      setKey("");
+    }
+    setDraft({ ...draft, ...patch });
+    setNotice("");
+    setError("");
+    setPreview("");
+  }
+
+  async function run(action: string, enable = false) {
+    if (!saved || !draft || isolated || busy) return;
+    setBusy(action);
+    setError("");
+    setNotice("");
+    setPreview("");
+    try {
+      if (action === "image_test" && !(await confirm(
+        "将向当前生图接口发送一条测试提示词，可能产生一张图片的费用。",
+        { title: "测试生图", okLabel: "生成", cancelLabel: "取消" },
+      ))) return;
+      if (action === "image_clear" && !(await confirm(
+        "关闭生图网关并从系统凭据管理器删除已保存的 API Key？",
+        { title: "清除密钥", okLabel: "清除", cancelLabel: "取消" },
+      ))) return;
+      if (enable && !saved.running && !(await confirm(
+        "Codex Skin 将修改 Codex 的 config.toml，让当前供应商的请求经过本机网关。原生生图的提示词和参考图将发往 " +
+          draft.baseUrl + "，对话转发至原服务。请保持 Codex Skin 运行，启停后重启 Codex。",
+        { title: "启用原生生图", okLabel: "保存并启用", cancelLabel: "取消" },
+      ))) return;
+      const data = { config: { ...draft, enabled: enable }, key };
+      if (action === "image_models") {
+        const items = await api<string[]>(action, data);
+        setModels(items);
+        setNotice(`连接成功，获取到 ${items.length} 个模型`);
+      } else if (action === "image_test") {
+        const result = await api<string>(action, data);
+        setPreview(`data:image/png;base64,${result}`);
+        setNotice("图片接口测试成功。此测试不经过 Codex 对话。");
+      } else {
+        const result = await api<ImageStatus>(action, data);
+        load(result);
+        setNotice(result.enabled !== saved.enabled || (result.running && (!saved.running || saved.apiLogin !== result.apiLogin))
+          ? "已更新网关，请完全退出并重新启动 Codex。"
+          : action === "image_clear" ? "已清除密钥" : "生图配置已保存");
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const hasKey = saved?.hasKey && saved.baseUrl === draft?.baseUrl.trim().replace(/\/+$/, "");
+  const ready = draft?.baseUrl.trim() && (hasKey || key.trim());
+  return (
+    <section className="extension-card image-service" aria-label="生图工具">
+      <fieldset disabled={isolated || !!busy || !saved}>
+        <div className="ext-heading">
+          <ImagePlus />
+          <h3>生图工具</h3>
+          <Toggle label="生图工具" on={!!saved?.enabled}
+            set={(on) => run(on ? "image_save" : "image_disable", on)} />
+        </div>
+        <small className="gateway-state" role="status">
+          <span className={saved?.running ? "running" : ""}>
+            {saved?.running ? "运行中" : saved?.enabled ? "未连接" : "未启用"}
+          </span>
+          {isolated ? "隔离模式下不可用"
+            : !saved ? (error ? "配置加载失败" : "正在读取配置…")
+            : !saved.enabled ? "为 Codex 的原生生图工具配置图片服务。"
+            : !saved.running ? "保存配置以重新连接网关。"
+            : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
+            : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
+            : "请重启 Codex 并在新对话中尝试生图。"}
+        </small>
+        {error && <small role="alert">{error}</small>}
+        {draft && saved && (
+          <>
+            {saved.error && <small role="alert">{saved.error}</small>}
+            <div className="image-fields">
+              <label className="field-wide">生图 Base URL
+                <input placeholder="https://api.example.com/v1" spellCheck={false}
+                  value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
+              </label>
+              <div className="field-wide">
+                <label htmlFor="image-key">API Key</label>
+                <div className="image-secret">
+                  <input id="image-key" autoComplete="off" spellCheck={false}
+                    type={visible ? "text" : "password"} value={key}
+                    placeholder={hasKey ? "已保存，留空保留" : "输入生图接口密钥"}
+                    onChange={(e) => { setKey(e.target.value); change({}); setModels([]); }} />
+                  <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
+                    {visible ? <EyeOff /> : <Eye />}
+                  </button>
+                  {saved.hasKey && <button title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
+                </div>
+              </div>
+              <label>生图模型
+                <input list="image-models" value={draft.model} placeholder="输入或选择模型"
+                  onChange={(e) => change({ model: e.target.value })} />
+                <datalist id="image-models">
+                  {models.map((model) => <option key={model} value={model} />)}
+                </datalist>
+              </label>
+              <label>内置 OpenAI 登录方式
+                <select value={draft.apiLogin ? "api" : "chatgpt"}
+                  onChange={(e) => change({ apiLogin: e.target.value === "api" })}>
+                  <option value="chatgpt">ChatGPT 账号</option>
+                  <option value="api">OpenAI API Key</option>
+                </select>
+              </label>
+              <label>默认尺寸
+                <input list="image-sizes" placeholder="自动" value={draft.size}
+                  onChange={(e) => change({ size: e.target.value })} />
+                <datalist id="image-sizes">
+                  {["1024x1024", "1536x1024", "1024x1536"].map((size) => <option key={size} value={size} />)}
+                </datalist>
+              </label>
+              <label>默认质量
+                <select value={draft.quality} onChange={(e) => change({ quality: e.target.value })}>
+                  <option value="">自动</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </select>
+              </label>
+            </div>
+            <small>API Key 模式优先使用同地址的对话供应商。启停网关或切换登录方式后，请重启 Codex。</small>
+            {preview && <img alt="生图测试结果" src={preview} />}
+            {notice && !isolated && <small role="status">{notice}</small>}
+            <div className="ext-footer">
+              <button disabled={!ready} title="测试连接并拉取模型" onClick={() => run("image_models")}>
+                <RefreshCw />{busy === "image_models" ? "连接中…" : "测试连接"}
+              </button>
+              <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test")}>
+                <ImagePlus />{busy === "image_test" ? "生成中…" : "测试生图"}
+              </button>
+              <button className="primary" disabled={!ready || !draft.model.trim()}
+                onClick={() => run("image_save", saved.enabled)}>
+                <Check />{busy === "image_save" ? "保存中…" : saved.enabled && !saved.running ? "保存并重新连接" : "保存配置"}
+              </button>
+            </div>
+          </>
+        )}
+      </fieldset>
+    </section>
   );
 }
 
@@ -2481,9 +2923,9 @@ function ChatLayoutEditor({
       <div className="ext-heading">
         <MessagesSquare />
         <h3>对话居中</h3>
-        <Toggle on={enabled} set={toggle} />
+        <Toggle label="对话居中" on={enabled} set={toggle} />
       </div>
-      <small>让消息和输入框在工作区内居中，窗口变窄时自动适配。</small>
+      <small>消息与输入框居中显示，随窗口宽度自动适配。</small>
       <div className="chat-diagram" aria-hidden="true">
         <div className="mini-window">
           <div className="mini-nav">
@@ -2548,16 +2990,14 @@ function ChatLayoutEditor({
             onClick={() => commit(w)}
           >
             {["紧凑", "标准", "宽屏"][i]}
-            <small>{w} px</small>
+            <small>{w}</small>
           </button>
         ))}
       </div>
-      <small className="ext-hint">
-        可输入 320–7680 px，回车或移出输入框自动保存。
-      </small>
+      <small>范围 320–7680 px，回车或移开焦点后自动保存。</small>
       <div className="ext-note">
         <Info />
-        <small>可独立于皮肤使用。开启后，此处的宽度设置优先于 Codex++。</small>
+        <small>可独立于皮肤使用。开启后，宽度设置优先于 Codex++。</small>
       </div>
     </section>
   );
@@ -2637,11 +3077,11 @@ function ProfileEditor({
       }}
     >
       <div className="ext-heading">
-        <PanelLeft />
+        <UserRound />
         <h3>虚拟账号资料</h3>
-        <Toggle on={draft.enabled} set={(enabled) => change({ enabled })} />
+        <Toggle label="虚拟账号资料" on={draft.enabled} set={(enabled) => change({ enabled })} />
       </div>
-      <small>自定义侧栏和账号菜单中的资料，不影响登录身份或订阅。</small>
+      <small>仅更改侧栏和账号菜单的显示，不影响登录或订阅。</small>
       <div className="profile-identity">
         <div className="profile-avatar">
           {draft.avatar ? (
@@ -2681,7 +3121,7 @@ function ProfileEditor({
         {draft.avatar && (
           <button
             type="button"
-            className="remove-avatar"
+            className="icon-button remove-avatar"
             disabled={busy}
             aria-label="移除头像"
             title="移除头像"
@@ -2719,11 +3159,12 @@ function ProfileEditor({
           <small>同步以上资料和头像。关闭同步或退出时恢复原资料。</small>
         </div>
         <Toggle
+          label="同步到 Codex++"
           on={!!draft.sync_plus}
           set={(sync_plus) => change({ sync_plus })}
         />
       </div>
-      <div className="actions">
+      <div className="ext-footer">
         <div role="status" aria-live="polite">
           <small>
             {JSON.stringify(draft) !== JSON.stringify(initial) && !message

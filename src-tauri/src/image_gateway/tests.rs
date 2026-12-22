@@ -1,0 +1,328 @@
+use super::*;
+use axum::{
+    Json, Router,
+    body::Bytes,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+#[test]
+fn api_relay_selection_roundtrip() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    let base = r#"openai_base_url = "http://127.0.0.1:9900/v1"
+[model_providers.relay]
+name = "Local test"
+base_url = "http://127.0.0.1:9900/v1"
+wire_api = "responses"
+experimental_bearer_token = "test-chat-only"
+"#;
+    for prefix in [
+        "",
+        "model_provider = \"openai\"\n",
+        "profile = \"default\"\n",
+    ] {
+        let mut original = format!("{prefix}{base}");
+        if prefix.starts_with("profile") {
+            original.push_str("[profiles.default]\nmodel_provider = \"openai\"\n");
+        }
+        fs::write(&file, &original)?;
+        let route = Route::install(dir, &file, 9012, true)?;
+        assert!(route.matches());
+        assert!(route.local_token().is_some());
+        let doc = fs::read_to_string(&file)?.parse::<toml_edit::DocumentMut>()?;
+        assert_eq!(
+            doc["model_providers"]["relay"]["base_url"].as_str(),
+            Some(route.local.as_str())
+        );
+        assert!(!fs::read_to_string(dir.join("image-route.json"))?.contains("test-chat-only"));
+        Route::recover(dir, &file)?;
+        assert_eq!(fs::read_to_string(&file)?, original);
+    }
+    fs::write(&file, base)?;
+    let route = Route::install(dir, &file, 9012, false)?;
+    assert!(route.local_token().is_none());
+    Route::recover(dir, &file)?;
+    assert_eq!(fs::read_to_string(&file)?, base);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a local Codex CLI; uses loopback fixtures only"]
+async fn native_image_tool_roundtrip() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    let images = serve(Router::new().route("/v1/images/generations",post(|headers: HeaderMap, Json(req):Json<Value>| async move {
+        assert_eq!(headers["authorization"], "Bearer fixture-image");
+        assert!(!headers.contains_key(route::ACTOR));
+        assert_eq!(req["model"], "fixture-model");
+        Json(json!({"created":1,"data":[{"b64_json":STANDARD.encode(include_bytes!("../../icons/icon.png"))}]}))
+    }))).await?;
+    let complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let received = complete.clone();
+    let chat = serve(Router::new().route("/v1/responses",post(move |headers:HeaderMap,Json(body):Json<Value>| {
+        let received = received.clone();
+        async move {
+            assert_eq!(headers["authorization"],"Bearer fixture-chat");
+            assert!(!headers.contains_key(route::ACTOR));
+            let tools = body["tools"].as_array().unwrap();
+            assert!(tools.iter().any(|t| t["name"]=="image_gen" && t["tools"][0]["name"]=="imagegen"));
+            let second = body["input"].as_array().unwrap().iter().any(|i| i["type"]=="function_call_output");
+            let item = if second {
+                let has_image = body["input"].as_array().unwrap().iter().any(|i|
+                    i["type"]=="function_call_output" && i["output"].as_array().is_some_and(|a|a.iter().any(|v| v["type"]=="input_image")));
+                received.store(has_image,std::sync::atomic::Ordering::SeqCst);
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]})
+            } else {
+                json!({"type":"function_call","namespace":"image_gen","name":"imagegen","call_id":"test1","arguments":json!({"prompt":"red star","transparent_background":false}).to_string()})
+            };
+            let id=if second {"r2"} else {"r1"};
+            let events=[
+                json!({"type":"response.created","response":{"id":id}}),
+                json!({"type":"response.output_item.done","item":item}),
+                json!({"type":"response.completed","response":{"id":id,"status":"completed"}})
+            ];
+            let stream=events.iter().map(|e|format!("event: {}\ndata: {e}\n\n",e["type"].as_str().unwrap())).collect::<String>();
+            ([("content-type","text/event-stream")],stream)
+        }
+    }))).await?;
+    fs::write(
+        &file,
+        format!(
+            r#"openai_base_url = "{chat}/v1"
+[model_providers.relay]
+name = "Local fixture"
+base_url = "{chat}/v1"
+wire_api = "responses"
+experimental_bearer_token = "fixture-chat"
+"#
+        ),
+    )?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let route = Route::install(dir, &file, listener.local_addr()?.port(), true)?;
+    let config = Config {
+        base_url: format!("{images}/v1"),
+        model: "fixture-model".into(),
+        ..Default::default()
+    };
+    let target = Arc::new(Mutex::new(Some(Arc::new(config.service("fixture-image")?))));
+    let monitor = proxy::Monitor::default();
+    let router = proxy::router(&route, proxy::client()?, target, monitor.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let doc = fs::read_to_string(&file)?.parse::<toml_edit::DocumentMut>()?;
+    let mut cmd = tokio::process::Command::new(
+        std::env::var_os("SKIN_TEST_CLI").unwrap_or_else(|| "codex".into()),
+    );
+    cmd.current_dir(dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("CODEX_API_KEY", "fixture-unused")
+        .args([
+            "exec",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--sandbox",
+            "read-only",
+            "--model",
+            "gpt-5.4",
+            "-c",
+            "analytics.enabled=false",
+        ]);
+    for (name, item) in doc.iter() {
+        let val = if let Some(t) = item.as_table() {
+            t.clone().into_inline_table().to_string()
+        } else {
+            item.to_string()
+        };
+        cmd.arg("-c").arg(format!("{name}={val}"));
+    }
+    cmd.arg("generate a red star")
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null());
+    let output = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await??;
+    assert!(
+        output.status.success(),
+        "fixture CLI failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(monitor.lock().unwrap().count, 1);
+    assert!(complete.load(std::sync::atomic::Ordering::SeqCst));
+    Route::recover(dir, &file)?;
+    Ok(())
+}
+
+#[test]
+fn recover_preserves_user_edits() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    let initial = r#"profile = "coding"
+[profiles.coding]
+model_provider = "custom"
+[model_providers.custom]
+base_url = "https://example.com/api/v1" # keep
+env_key = "CUSTOM_KEY"
+[features]
+other = true
+"#;
+    fs::write(&file, initial)?;
+    let route = Route::install(dir, &file, 9012, false)?;
+    assert_eq!(
+        route.original.as_deref(),
+        Some("https://example.com/api/v1")
+    );
+    assert!(route.matches());
+    fs::write(
+        &file,
+        fs::read_to_string(&file)?.replace("other = true", "other = false"),
+    )?;
+    Route::recover(dir, &file)?;
+    assert_eq!(
+        fs::read_to_string(&file)?,
+        initial.replace("other = true", "other = false")
+    );
+    let route = Route::install(dir, &file, 9012, false)?;
+    fs::write(
+        &file,
+        fs::read_to_string(&file)?.replace(&route.local, "https://new.example/v1"),
+    )?;
+    assert!(!route.matches());
+    Route::recover(dir, &file)?;
+    assert!(fs::read_to_string(&file)?.contains("https://new.example/v1"));
+    Ok(())
+}
+
+#[test]
+fn built_in_route_and_disabled_feature() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    let initial = "model = \"test\"\n[features]\nimage_generation = true\n";
+    fs::write(&file, initial)?;
+    let route = Route::install(dir, &file, 9012, false)?;
+    assert!(route.matches());
+    Route::recover(dir, &file)?;
+    assert_eq!(fs::read_to_string(&file)?, initial);
+    let disabled = initial.replace("true", "false");
+    fs::write(&file, &disabled)?;
+    assert!(Route::install(dir, &file, 9012, false).is_err());
+    assert_eq!(fs::read_to_string(&file)?, disabled);
+    Ok(())
+}
+
+async fn serve(router: Router) -> Result<String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Ok(url)
+}
+
+#[tokio::test]
+async fn separates_image_and_chat_traffic() -> Result<()> {
+    let picture = |headers: HeaderMap, Json(body): Json<Value>| async move {
+        assert_eq!(headers["authorization"], "Bearer test-image");
+        assert!(!headers.contains_key("chatgpt-account-id"));
+        assert_eq!(body["model"], "test-model");
+        assert_eq!(body["quality"], "high");
+        assert_eq!(body["size"], "1024x1024");
+        Json(
+            json!({"data":[{"b64_json": STANDARD.encode(include_bytes!("../../icons/icon.png"))}]}),
+        )
+    };
+    let images = serve(
+        Router::new()
+            .route("/v1/images/generations", post(picture))
+            .route("/v1/images/edits", post(picture)),
+    )
+    .await?;
+    let chat = serve(Router::new().route(
+        "/v1/responses",
+        post(|h: HeaderMap, b: Bytes| async move {
+            assert_eq!(h["authorization"], "Bearer test-chat");
+            assert!(!h.contains_key(route::ACTOR));
+            assert_eq!(h["chatgpt-account-id"], "only-chat");
+            assert_eq!(b, "chat-body");
+            ([("content-type", "text/event-stream")], "data: done\n\n")
+        }),
+    ))
+    .await?;
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("config.toml");
+    fs::write(
+        &file,
+        format!(
+            "model_provider = \"sample\"\n[model_providers.sample]\nbase_url = \"{chat}/v1\"\n"
+        ),
+    )?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let route = Route::install(temp.path(), &file, listener.local_addr()?.port(), true)?;
+    let config = Config {
+        base_url: format!("{images}/v1"),
+        model: "test-model".into(),
+        size: "1024x1024".into(),
+        quality: "high".into(),
+        ..Default::default()
+    };
+    let target = Arc::new(Mutex::new(Some(Arc::new(config.service("test-image")?))));
+    let monitor = proxy::Monitor::default();
+    let router = proxy::router(&route, proxy::client()?, target.clone(), monitor.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()?;
+    assert_eq!(
+        http.post(format!("{}/responses", route.local))
+            .send()
+            .await?
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let send = |path: &str| {
+        http.post(format!("{}/{path}", route.local))
+            .header(route::ACTOR, route.local_token().unwrap())
+            .bearer_auth("test-chat")
+            .header("chatgpt-account-id", "only-chat")
+    };
+    for path in ["images/generations", "images/edits"] {
+        let res: Value = send(path)
+            .json(&json!({"prompt":"test","model":"original","size":"auto"}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert!(res["data"][0]["b64_json"].is_string());
+    }
+    let chat = send("responses")
+        .body("chat-body")
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(chat.headers()["content-type"], "text/event-stream");
+    assert_eq!(chat.text().await?, "data: done\n\n");
+    assert_eq!(
+        send("images/generations")
+            .header("origin", "https://example.org")
+            .send()
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(monitor.lock().unwrap().chat);
+    assert_eq!(monitor.lock().unwrap().count, 2);
+    *target.lock().unwrap() = None;
+    assert_eq!(
+        send("responses").send().await?.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    Route::recover(temp.path(), &file)?;
+    assert!(!fs::read_to_string(file)?.contains("codex-skin"));
+    Ok(())
+}
