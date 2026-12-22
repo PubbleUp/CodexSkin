@@ -8,9 +8,11 @@ Codex Skin 是一款面向 Windows 和 macOS 的独立 Codex 主题管理器。�
 
 ## macOS 独立启动
 
-无需启动 Codex++。首次使用时，先完全退出已普通启动的 Codex 或 ChatGPT，在 Codex Skin 的「Codex 连接」中点击「启动并连接」，再打开皮肤。路径留空时优先查找 `/Applications/Codex.app`，其次是 `/Applications/ChatGPT.app`。如已连接，则直接复用窗口。
+在「Codex 连接」中点击「立即接管」即可连接并启用皮肤。如果 Codex 已经普通启动，点击「重启并接管」并确认。已有调试端口时直接复用窗口。启动新应用时优先查找 `/Applications/Codex.app`，其次是 `/Applications/ChatGPT.app`。
 
-需要以后一起启动时，开启「随 Codex Skin 启动应用」和「自动接管」。前者默认关闭，只在 Codex Skin 启动时检查一次；后者负责给新窗口应用设置。调试端口仅在可信设备上使用。
+希望两种启动顺序都能自动连接时，开启「自动接管」和「允许自动重启接管」。后者默认关闭。开启后，检测到普通启动的 Codex 会等待至少 20 秒，近期会话文件有更新时延后重启。长任务可能暂时没有写入，重启仍有中断任务的可能。多开时请填写目标实例的实际端口。
+
+「随 Codex Skin 启动应用」默认关闭，仅在启动 Skin 时检查一次。用户主动退出 Codex 后，Skin 会等待下次打开。调试端口仅在可信设备上使用。
 
 ## 原生生图
 
