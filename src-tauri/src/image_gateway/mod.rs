@@ -70,7 +70,12 @@ impl Config {
         }
     }
     fn service(&self, key: &str) -> Result<Service> {
-        let url = checked_url(&self.base_url)?;
+        let base = self.base_url.trim().trim_end_matches('/');
+        let (base, skip_version) = match base.strip_suffix('#') {
+            Some(raw) => (raw.trim_end_matches('/'), true),
+            None => (base, false),
+        };
+        let url = checked_url(base)?;
         ensure!(
             !url.path().contains("/codex-skin/"),
             "生图接口不能指向本地生图网关"
@@ -98,10 +103,17 @@ impl Config {
             !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()),
             "API Key 格式错误"
         );
-        Ok(Service {
-            config: self.clone(),
-            key,
-        })
+        // Resolve the upstream path only at runtime. The saved URL identifies the credential.
+        let mut config = self.clone();
+        config.base_url = if url.path() == "/" && !skip_version {
+            format!("{base}/v1")
+        } else {
+            base.strip_suffix("/images/generations")
+                .or_else(|| base.strip_suffix("/images/edits"))
+                .unwrap_or(base)
+                .to_owned()
+        };
+        Ok(Service { config, key })
     }
 }
 
@@ -258,13 +270,7 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
         );
         if op == "image_test" {
             drop(_lock);
-            let result = proxy::images(
-                &proxy::client()?,
-                &service,
-                "images/generations",
-                json!({"prompt":"A simple green square on a white background", "n":1}),
-            )
-            .await?;
+            let result = proxy::test_image(&service).await?;
             return Ok(result["data"][0]["b64_json"].clone());
         }
         ensure!(op == "image_save", "未知生图操作");
