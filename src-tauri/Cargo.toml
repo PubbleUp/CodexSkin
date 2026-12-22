@@ -35,7 +35,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSEvent", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "libc", "NSEvent", "NSRunningApplication", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry"] }
 [target.'cfg(windows)'.dependencies]

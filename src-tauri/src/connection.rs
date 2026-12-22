@@ -86,7 +86,7 @@ fn payload(dir: &Path, id: &str, dark: bool, rev: &str) -> anyhow::Result<String
 #[derive(Default)]
 pub struct Monitor {
     #[cfg(target_os = "macos")]
-    pub launch_error: Option<(u16, String, String)>,
+    pub host: mac_host::Watcher,
     seen: std::collections::HashSet<String>,
     last_port: u16,
     touched: bool,
@@ -100,7 +100,7 @@ impl Monitor {
         quit: bool,
     ) -> Value {
         let pref = state.prefs.lock().unwrap().clone();
-        let port = pref.port;
+        let port = if quit && self.last_port != 0 { self.last_port } else { pref.port };
         let dark = system_dark(app);
         let id = pref.current(dark);
         let revision = format!(
@@ -145,28 +145,36 @@ impl Monitor {
         let mut applied = 0;
         let mut total = 0;
         let mut script = None;
+        let pages = targets(&state.http, port).await;
+        #[cfg(target_os = "macos")]
+        let (port, pages) = if pages.is_err() && !state.isolated && !quit {
+            match self.host.discover(&state.http, &pref).await {
+                Ok((actual, pages)) => (actual, Ok(pages)),
+                Err(e) => (port, Err(e)),
+            }
+        } else {
+            self.host.restart_pid = None;
+            (port, pages)
+        };
         if self.last_port != port {
             self.seen.clear();
             self.last_port = port;
         }
         let mut present = std::collections::HashSet::new();
-        let pages = targets(&state.http, port).await;
         let mut error = match &pages {
+            #[cfg(target_os = "macos")]
+            Err(e) if !state.isolated => e.to_string(),
             Err(_) => format!("尚未连接调试端口 {port}"),
             Ok(list) if !list.iter().any(eligible) => format!("端口 {port} 上未找到 Codex 窗口"),
             Ok(_) => String::new(),
         };
-        #[cfg(target_os = "macos")]
-        if let Some((last, path, message)) = &self.launch_error {
-            if *last == port && path == &pref.executable && !error.is_empty() {
-                error.clone_from(message);
-            } else {
-                self.launch_error = None;
-            }
-        }
         let Ok(targets) = pages else {
             self.seen.clear();
-            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"deleteRows":0,"total":0,"applied":0,"error":error});
+            #[cfg(target_os = "macos")]
+            let restart_pid = self.host.restart_pid;
+            #[cfg(not(target_os = "macos"))]
+            let restart_pid = None::<i32>;
+            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"deleteRows":0,"total":0,"applied":0,"error":error,"restartPid":restart_pid});
         };
         for page in targets.iter().filter(|v| eligible(v)) {
             let Some(key) = page["id"].as_str().filter(|v| {
@@ -288,6 +296,6 @@ impl Monitor {
             self.touched = false;
             self.seen.clear()
         }
-        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error})
+        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error,"connectedPort":port})
     }
 }

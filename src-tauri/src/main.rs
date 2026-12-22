@@ -85,6 +85,7 @@ struct Prefs {
     selected: String,
     port: u16,
     takeover: bool,
+    auto_restart: bool,
     launch_host: bool,
     silent: bool,
     executable: String,
@@ -117,6 +118,7 @@ impl Default for Prefs {
             selected: "mist-day".into(),
             port: 9229,
             takeover: true,
+            auto_restart: false,
             launch_host: false,
             silent: true,
             executable: String::new(),
@@ -552,7 +554,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         "launch" if !state.isolated => {
             #[cfg(target_os = "macos")]
             {
-                return mac_host::start(app, state, true).await;
+                return mac_host::start(app, state, v["restartPid"].as_i64()).await;
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -643,6 +645,10 @@ fn quit(app: &AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         let s = a.state::<Store>();
+        #[cfg(target_os = "macos")]
+        {
+            s.monitor.lock().await.host.stopping = true;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(4), async {
             s.monitor.lock().await.sync(&a, &s, false, true).await
         })
@@ -726,10 +732,25 @@ fn main() {
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
  image_gateway::init(app.handle());
- #[cfg(target_os = "macos")]
- mac_host::on_startup(app.handle());
  let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
- tauri::async_runtime::spawn(async move{let s=a.state::<Store>();loop{let report=s.monitor.lock().await.sync(&a,&s,false,false).await;let _=a.emit("status",report);tokio::select!{_=tokio::time::sleep(Duration::from_secs(5))=>{},_=s.wake.notified()=>{}}}});Ok(())
+ tauri::async_runtime::spawn(async move {
+     let state = a.state::<Store>();
+     #[cfg(target_os = "macos")]
+     let mut startup = true;
+     loop {
+         let mut monitor = state.monitor.lock().await;
+         #[cfg(target_os = "macos")]
+         let report = mac_host::poll(&a, &state, &mut monitor, std::mem::take(&mut startup)).await;
+         #[cfg(not(target_os = "macos"))]
+         let report = monitor.sync(&a, &state, false, false).await;
+         drop(monitor);
+         let _ = a.emit("status", report);
+         tokio::select! {
+             _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+             _ = state.wake.notified() => {}
+         }
+     }
+ });Ok(())
  })
  .on_window_event(|w,event|{
     match event {

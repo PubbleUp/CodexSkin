@@ -1264,6 +1264,35 @@ function App() {
     await reload();
     await check(manual);
   }
+  async function connectHost(enableSkin: boolean) {
+    if (launching) return;
+    setLaunching(true);
+    try {
+      await api("prefs", connection);
+      await reload();
+      let result = await api("launch");
+      if (!m?.macHost) {
+        toast("已请求启动 Codex");
+        return;
+      }
+      if (result.restartPid) {
+        report(result);
+        if (!(await confirm(
+          "将正常退出并重新打开 Codex，正在执行的任务可能中断。确认已保存工作并继续？",
+          { title: "重启并接管", kind: "warning" },
+        ))) return;
+        result = await api("launch", { restartPid: result.restartPid });
+      }
+      if (enableSkin && result.total && !p.enabled) {
+        await api("prefs", { enabled: true });
+        result = await api("apply");
+      }
+      report(result);
+      toast(result.error || (result.total ? "已连接 Codex" : "等待 Codex 窗口"));
+    } finally {
+      setLaunching(false);
+    }
+  }
   async function apply(id: string) {
     await settings({ enabled: true, selected: id, follow: false }, true);
     toast("已设置手动主题");
@@ -2347,10 +2376,13 @@ function App() {
             <div className="box">
               <Row
                 title={statusText}
-                desc={status.error || `已识别 ${status.total} 个窗口`}
+                desc={status.error || `已识别 ${status.total ?? 0} 个窗口` +
+                  (m.macHost && status.connectedPort ? ` · 端口 ${status.connectedPort}` : "")}
               >
-                <button onClick={() => settings({ enabled: true }, true)}>
-                  立即接管
+                <button disabled={launching} onClick={() =>
+                  m.macHost && !m.isolated ? connectHost(true) : settings({ enabled: true }, true)
+                }>
+                  {status.restartPid ? "重启并接管" : "立即接管"}
                 </button>
               </Row>
               <Row title="自动接管" desc="发现可连接的新窗口后应用当前主题">
@@ -2359,8 +2391,17 @@ function App() {
                   set={(takeover) => settings({ takeover })}
                 />
               </Row>
+              {m.macHost && p.takeover && (
+                <Row title="允许自动重启接管" desc="普通启动的 Codex 未开放端口时，等待 20 秒并检查近期会话活动，再退出并重新打开。可能中断长任务。">
+                  <Toggle
+                    label="允许自动重启接管"
+                    on={p.auto_restart}
+                    set={(auto_restart) => settings({ auto_restart })}
+                  />
+                </Row>
+              )}
               {m.macHost && (
-                <Row title="随 Codex Skin 启动应用" desc="启动时连接已有窗口，或启动 Codex / ChatGPT 并开放本机调试端口。">
+                <Row title="随 Codex Skin 启动应用" desc="打开 Codex Skin 时，如果 Codex 尚未运行，自动启动并连接。">
                   <Toggle
                     on={p.launch_host}
                     set={(launch_host) => settings({ launch_host })}
@@ -2369,7 +2410,7 @@ function App() {
               )}
               <Row
                 title="本机调试端口"
-                desc="使用 Codex++ 时，请填写它的实际端口。"
+                desc={m.macHost ? "优先连接此端口。单实例时可自动识别 Codex++ 使用的端口。" : "使用 Codex++ 时，请填写它的实际端口。"}
               >
                 <input
                   type="number"
@@ -2394,19 +2435,7 @@ function App() {
                 <button
                   className="primary"
                   disabled={launching}
-                  onClick={async () => {
-                    setLaunching(true);
-                    try {
-                      await settings(connection);
-                      const result = await api("launch");
-                      if (m.macHost) {
-                        report(result);
-                        toast(result.error || (result.total ? "已连接 Codex" : "等待 Codex 窗口"));
-                      } else toast("已请求启动 Codex");
-                    } finally {
-                      setLaunching(false);
-                    }
-                  }}
+                  onClick={() => connectHost(false)}
                 >
                   {launching ? "连接中…" : m.macHost ? "启动并连接" : "启动原生 Codex"}
                 </button>
@@ -2414,7 +2443,7 @@ function App() {
             </div>
             <p>
               {m.macHost
-                ? "路径留空时优先使用 Codex.app，其次是 ChatGPT.app。若应用已运行但未开放端口，请按 Command + Q 完全退出后再启动并连接。"
+                ? "路径留空时优先连接正在运行的 Codex。启动新应用时优先使用 Codex.app，其次是 ChatGPT.app。"
                 : "普通启动的 Codex 可能没有开放调试端口。请先自行完全退出 Codex，再从这里启动。"}
               端口仅用于本机调试，请只在可信设备上使用。
             </p>
