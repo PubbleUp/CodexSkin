@@ -49,7 +49,10 @@ async fn catalogs() {
     assert!(a.is_ok() && b.is_ok());
 }
 
+mod codex_config;
 mod connection;
+#[cfg(windows)]
+mod windows_host;
 mod image_gateway;
 #[cfg(target_os = "macos")]
 mod mac_host;
@@ -280,40 +283,72 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     ensure!(count > 0, "未发现兼容的主题");
     Ok(count)
 }
+#[cfg(windows)]
+async fn detect_codex() -> Option<PathBuf> {
+    // Recent OpenAI.Codex packages also ship a Codex.exe stub beside the desktop entry.
+    let output = tokio::process::Command::new("powershell.exe")
+        .creation_flags(0x08000000)
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(["[Console]::OutputEncoding = [Text.Encoding]::UTF8\n", windows_host::DESKTOP_PATH, "$exe"].concat())
+        .output()
+        .await
+        .ok()?;
+    let exe = PathBuf::from(std::str::from_utf8(&output.stdout).ok()?.trim());
+    (output.status.success() && exe.is_absolute() && exe.is_file()).then_some(exe)
+}
+
 #[cfg(not(target_os = "macos"))]
-fn launch(pref: &Prefs) -> anyhow::Result<()> {
-    let mut exe = PathBuf::from(&pref.executable);
-    #[cfg(windows)]
-    if exe.as_os_str().is_empty() {
-        use std::os::windows::process::CommandExt;
-        let output = std::process::Command::new("powershell.exe")
-            .creation_flags(0x08000000)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation",
-            ])
-            .output()?;
-        let install = String::from_utf8_lossy(&output.stdout);
-        if !install.trim().is_empty() {
-            exe = Path::new(install.trim()).join("app/Codex.exe")
-        }
+async fn has_codex_window(http: &reqwest::Client, port: u16) -> bool {
+    connection::targets(http, port)
+        .await
+        .is_ok_and(|pages| pages.iter().any(connection::eligible))
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn launch(pref: &Prefs, http: &reqwest::Client) -> anyhow::Result<()> {
+    let port = pref.port;
+    if has_codex_window(http, port).await {
+        return Ok(());
     }
+    let exe = PathBuf::from(pref.executable.trim());
+    #[cfg(windows)]
+    let exe = if exe.as_os_str().is_empty() {
+        detect_codex().await.context("请填写原生 Codex 桌面程序路径")?
+    } else {
+        exe
+    };
     ensure!(
         exe.is_absolute()
             && exe.is_file()
             && exe.file_name().is_some_and(|n| matches!(
                 n.to_string_lossy().to_lowercase().as_str(),
-                "codex.exe" | "codex"
+                "codex.exe" | "codex" | "chatgpt.exe"
             )),
         "请选择原生 Codex 桌面程序"
     );
-    std::process::Command::new(exe)
+    let mut child = std::process::Command::new(&exe)
         .arg("--remote-debugging-address=127.0.0.1")
-        .arg(format!("--remote-debugging-port={}", pref.port))
-        .spawn()?;
-    Ok(())
+        .arg(format!("--remote-debugging-port={port}"))
+        .spawn()
+        .with_context(|| format!("无法启动 {}", exe.display()))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        if has_codex_window(http, port).await {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            ensure!(
+                status.success(),
+                "{} 已退出（{status}），请检查原生 Codex 路径",
+                exe.display()
+            );
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "未检测到 Codex 窗口，请完全退出 Codex 后重试。"
+        );
+    }
 }
 async fn finish_import(
     app: &AppHandle,
@@ -364,6 +399,15 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     let result = match action {
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
             return image_gateway::action(app, state, action, v).await,
+        "environment_time" => {
+            ensure!(!state.isolated, "隔离模式下无法访问 Codex 配置");
+            let omit = v.get("omit")
+                .map(|value| value.as_bool().context("无效的时间设置"))
+                .transpose()?;
+            let _guard = state.mutate.lock().await;
+            let path = codex_config::config_path()?;
+            return Ok(json!(codex_config::omit_environment_time(&path, omit)?));
+        }
         "popup" => {
             let popup = app.state::<tray::Popup>();
             return Ok(
@@ -414,7 +458,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 ensure!(image::guess_format(&bytes)? == image::ImageFormat::Png && image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png).into_dimensions()? == (160,160), "头像格式错误");
             }
             ensure!((320..=7680).contains(&p.chat_width), "对话宽度范围 320–7680 px");
-            ensure!(p.port >= 1024, "端口范围 1024–65535");
+            ensure!(p.port >= 1024, "连接设置无效");
             for key in [&p.day, &p.night, &p.selected] {
                 library::load_stored_dream_skin_theme(dir, key)?;
             }
@@ -551,15 +595,21 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             }
             return Ok(json!(true));
         }
+        #[cfg(windows)]
+        "detect_codex" => return Ok(json!(detect_codex().await)),
         "launch" if !state.isolated => {
             #[cfg(target_os = "macos")]
             {
                 return mac_host::start(app, state, v["restartPid"].as_i64()).await;
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             {
-                launch(&pref)?;
-                return Ok(json!(true));
+                return windows_host::start(app, state).await;
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                launch(&pref, &state.http).await?;
+                return Ok(state.monitor.lock().await.sync(app, state, true, false).await);
             }
         }
         "smoke" if state.isolated => {
@@ -645,7 +695,7 @@ fn quit(app: &AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         let s = a.state::<Store>();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             s.monitor.lock().await.host.stopping = true;
         }
@@ -741,7 +791,9 @@ fn main() {
          let mut monitor = state.monitor.lock().await;
          #[cfg(target_os = "macos")]
          let report = mac_host::poll(&a, &state, &mut monitor, std::mem::take(&mut startup)).await;
-         #[cfg(not(target_os = "macos"))]
+         #[cfg(windows)]
+         let report = windows_host::poll(&a, &state, &mut monitor).await;
+         #[cfg(not(any(windows, target_os = "macos")))]
          let report = monitor.sync(&a, &state, false, false).await;
          drop(monitor);
          let _ = a.emit("status", report);
