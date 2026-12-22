@@ -4,7 +4,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-fn eligible(target: &Value) -> bool {
+pub(crate) fn eligible(target: &Value) -> bool {
     if target["type"] != "page" {
         return false;
     }
@@ -17,6 +17,15 @@ fn eligible(target: &Value) -> bool {
         && !url
             .query_pairs()
             .any(|(k, v)| k == "initialRoute" && v.starts_with("/avatar-overlay"))
+}
+pub(crate) async fn targets(http: &reqwest::Client, port: u16) -> anyhow::Result<Vec<Value>> {
+    Ok(http
+        .get(format!("http://127.0.0.1:{port}/json/list"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
 }
 async fn eval(endpoint: &str, script: &str) -> anyhow::Result<Value> {
     let (mut socket, _) = connect_async(endpoint).await?;
@@ -76,6 +85,8 @@ fn payload(dir: &Path, id: &str, dark: bool, rev: &str) -> anyhow::Result<String
 }
 #[derive(Default)]
 pub struct Monitor {
+    #[cfg(target_os = "macos")]
+    pub host: mac_host::Watcher,
     seen: std::collections::HashSet<String>,
     last_port: u16,
     touched: bool,
@@ -89,7 +100,7 @@ impl Monitor {
         quit: bool,
     ) -> Value {
         let pref = state.prefs.lock().unwrap().clone();
-        let port = pref.port;
+        let port = if quit && self.last_port != 0 { self.last_port } else { pref.port };
         let dark = system_dark(app);
         let id = pref.current(dark);
         let revision = format!(
@@ -133,23 +144,38 @@ impl Monitor {
         };
         let mut applied = 0;
         let mut total = 0;
-        let mut error = String::new();
         let mut script = None;
+        let pages = targets(&state.http, port).await;
+        #[cfg(target_os = "macos")]
+        let (port, pages) = if pages.is_err() && !state.isolated && !quit {
+            match self.host.discover(&state.http, &pref).await {
+                Ok((actual, pages)) => (actual, Ok(pages)),
+                Err(e) => (port, Err(e)),
+            }
+        } else {
+            self.host.restart_pid = None;
+            (port, pages)
+        };
         if self.last_port != port {
             self.seen.clear();
             self.last_port = port;
         }
         let mut present = std::collections::HashSet::new();
-        let Ok(response) = state
-            .http
-            .get(format!("http://127.0.0.1:{port}/json/list"))
-            .send()
-            .await
-        else {
-            self.seen.clear();
-            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"deleteRows":0,"total":0,"applied":0,"error":"尚未连接调试端口"});
+        let mut error = match &pages {
+            #[cfg(target_os = "macos")]
+            Err(e) if !state.isolated => e.to_string(),
+            Err(_) => format!("尚未连接调试端口 {port}"),
+            Ok(list) if !list.iter().any(eligible) => format!("端口 {port} 上未找到 Codex 窗口"),
+            Ok(_) => String::new(),
         };
-        let targets = response.json::<Vec<Value>>().await.unwrap_or_default();
+        let Ok(targets) = pages else {
+            self.seen.clear();
+            #[cfg(target_os = "macos")]
+            let restart_pid = self.host.restart_pid;
+            #[cfg(not(target_os = "macos"))]
+            let restart_pid = None::<i32>;
+            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"deleteRows":0,"total":0,"applied":0,"error":error,"restartPid":restart_pid});
+        };
         for page in targets.iter().filter(|v| eligible(v)) {
             let Some(key) = page["id"].as_str().filter(|v| {
                 !v.is_empty() && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
@@ -270,6 +296,6 @@ impl Monitor {
             self.touched = false;
             self.seen.clear()
         }
-        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error})
+        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error,"connectedPort":port})
     }
 }

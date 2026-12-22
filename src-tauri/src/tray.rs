@@ -307,9 +307,13 @@ fn tray_click(
 
 pub fn install(app: &tauri::App) -> tauri::Result<()> {
     app.manage(Popup::default());
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(app.default_window_icon().expect("missing icon").clone())
-        .tooltip("Codex Skin · 单击快捷设置，双击打开主界面")
+    let tray = TrayIconBuilder::with_id(TRAY_ID);
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(tauri::include_image!("icons/tray.png"));
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(app.default_window_icon().expect("missing icon").clone());
+
+    tray.tooltip("Codex Skin · 单击快捷设置，双击打开主界面")
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|t, event| match event {
             TrayIconEvent::Click {
