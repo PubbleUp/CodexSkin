@@ -974,6 +974,20 @@ h4 {
   display: block;
   max-width: 90px;
 }
+.file-drop {
+  position: fixed;
+  inset: 12px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border: 2px dashed var(--green);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+  color: var(--green);
+  font-size: 18px;
+  font-weight: 600;
+}
 .shade {
   position: fixed;
   inset: 0;

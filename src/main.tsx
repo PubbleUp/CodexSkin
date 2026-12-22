@@ -9,6 +9,7 @@ import React, {
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save, confirm } from "@tauri-apps/plugin-dialog";
 import {
   House,
@@ -72,6 +73,11 @@ type Model = {
 };
 const api = <T = any,>(action: string, data: Dict = {}) =>
   invoke<T>("api", { action, data });
+const packageFilter = { name: "主题包", extensions: ["zip", "cskin", "dreamskin"] };
+const wallpaperFilter = {
+  name: "图片与视频",
+  extensions: ["jpg", "jpeg", "png", "gif", "bmp", "webp", "mp4", "webm", "heic", "tiff", "tif"],
+};
 const pages = [
   "首页",
   "我的主题",
@@ -1324,27 +1330,9 @@ function App() {
       wait("");
     }
   }
-  async function choose(create = false) {
-    const f = await open({
-      filters: [
-        {
-          name: "图片与视频",
-          extensions: [
-            "jpg",
-            "jpeg",
-            "png",
-            "gif",
-            "bmp",
-            "webp",
-            "mp4",
-            "webm",
-            "heic",
-            "tiff",
-            "tif",
-          ],
-        },
-      ],
-    });
+  async function choose(create = false, dropped?: string) {
+    const request = version.current;
+    const f = dropped ?? await open({ filters: [wallpaperFilter] });
     if (!f) return;
     if (create) {
       const name = f
@@ -1359,6 +1347,7 @@ function App() {
       await openEditor(id);
     } else {
       const s = await api("choose", { path: f });
+      if (request !== version.current) return;
       compare(false);
       media(s);
       file(f);
@@ -1406,25 +1395,10 @@ function App() {
     }
     toast(message + (merged ? `，合并 ${merged} 个旧版记录` : ""));
   }
-  async function importFile(plus = false) {
-    const f = await open(
-      plus
-        ? { directory: true, title: "选择 Codex++ 的 dream-skin/themes 文件夹" }
-        : {
-            filters: [
-              { name: "主题包", extensions: ["zip", "cskin", "dreamskin"] },
-            ],
-          },
-    );
+  async function importFile(dropped?: string) {
+    const f = dropped ?? await open({ filters: [packageFilter] });
     if (!f) return;
     await task("正在导入并更新主题…", async () => {
-      if (plus) {
-        const count = await api("plus", { path: f });
-        await reload();
-        tick((v) => v + 1);
-        toast(`已复制 ${count} 个主题`);
-        return;
-      }
       const imported = await api<ImportedTheme>(
         "import",
         { path: f },
@@ -1435,6 +1409,31 @@ function App() {
       importNotice(imported);
     });
   }
+  const [dragging, setDragging] = use(false);
+  const dropTarget = busy || saving || dialog ? null
+    : page === 1 ? packageFilter
+    : page === 2 || page === 5 ? wallpaperFilter : null;
+  useEffect(() => {
+    if (!dropTarget) return;
+    let live = true;
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (!live) return;
+      setDragging(payload.type === "enter" || payload.type === "over");
+      if (payload.type !== "drop") return;
+      if (payload.paths.length !== 1) return toast("请一次拖入一个文件");
+      const [path] = payload.paths;
+      if (!dropTarget.extensions.some((ext) => path.toLowerCase().endsWith(`.${ext}`))) {
+        return toast(`请拖入${dropTarget.name}文件（${dropTarget.extensions.join("、")}）`);
+      }
+      if (dropTarget === packageFilter) void importFile(path);
+      else void task("正在读取壁纸…", () => choose(false, path));
+    });
+    return () => {
+      live = false;
+      setDragging(false);
+      unlisten.then((stop) => stop());
+    };
+  }, [dropTarget]);
   async function exportFile(id: string, full: boolean) {
     const ext = full ? "cskin" : "zip";
     const f = await save({
@@ -1577,11 +1576,10 @@ function App() {
         <Plus />
         新建主题
       </button>
-      <button onClick={() => importFile()}>
+      <button onClick={() => importFile()} disabled={!!busy} title="选择主题包，或将主题包拖入此页">
         <Download />
         导入包
       </button>
-      <button onClick={() => importFile(true)}>从 Codex++ 复制</button>
     </div>
   );
   if (!m) return <div className="loading">{msg || "正在打开主题库…"}</div>;
@@ -1856,7 +1854,7 @@ function App() {
           <>
             <div className="tools">
               {themeSelect(draft.id, (id) => openEditor(id, page))}
-              <button onClick={() => choose()}>
+              <button onClick={() => choose()} disabled={!!busy || saving} title="选择壁纸，或将图片或视频拖入此页">
                 <ImagePlus />
                 更换壁纸
               </button>
@@ -2539,6 +2537,11 @@ function App() {
           </div>
         )}
       </main>
+      {dragging && dropTarget && (
+        <div className="file-drop" role="status">
+          {dropTarget === packageFilter ? "松开以导入主题包" : "松开以更换壁纸"}
+        </div>
+      )}
       {dialog && (
         <div className="shade" onClick={() => preview(undefined)}>
           <section onClick={(e) => e.stopPropagation()}>
