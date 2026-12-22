@@ -67,6 +67,7 @@ type Model = {
   prefs: Dict;
   dark: boolean;
   auto: boolean;
+  macHost: boolean;
   dir: string;
   isolated: boolean;
   smoke: boolean;
@@ -856,6 +857,7 @@ function App() {
     [busy, wait] = use(""),
     [rev, tick] = use(0),
     [connection, fields] = use<Dict>({}),
+    [launching, setLaunching] = use(false),
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
   const platformLabel = "PubbleUp / CodexSkin";
@@ -980,7 +982,8 @@ function App() {
   async function reload() {
     const data = await api<Model>("overview");
     model(data);
-    fields(data.prefs);
+    const { port, executable } = data.prefs;
+    fields({ port, executable });
     return data;
   }
   async function check(apply = false) {
@@ -2353,6 +2356,14 @@ function App() {
                   set={(takeover) => settings({ takeover })}
                 />
               </Row>
+              {m.macHost && (
+                <Row title="随 Codex Skin 启动应用" desc="启动时连接已有窗口，或启动 Codex / ChatGPT 并开放本机调试端口。">
+                  <Toggle
+                    on={p.launch_host}
+                    set={(launch_host) => settings({ launch_host })}
+                  />
+                </Row>
+              )}
               <Row
                 title="本机调试端口"
                 desc="使用 Codex++ 时，请填写它的实际端口。"
@@ -2365,7 +2376,7 @@ function App() {
                   }
                 />
               </Row>
-              <Row title="原生 Codex 路径">
+              <Row title={m.macHost ? "Codex / ChatGPT 路径" : "原生 Codex 路径"}>
                 <input
                   className="wide"
                   placeholder="留空自动识别"
@@ -2376,22 +2387,33 @@ function App() {
                 />
               </Row>
               <div className="actions">
-                <button onClick={() => settings(connection)}>保存连接</button>
+                <button disabled={launching} onClick={() => settings(connection)}>保存连接</button>
                 <button
                   className="primary"
+                  disabled={launching}
                   onClick={async () => {
-                    await settings(connection);
-                    await api("launch");
-                    toast("已请求启动 Codex");
+                    setLaunching(true);
+                    try {
+                      await settings(connection);
+                      const result = await api("launch");
+                      if (m.macHost) {
+                        report(result);
+                        toast(result.error || (result.total ? "已连接 Codex" : "等待 Codex 窗口"));
+                      } else toast("已请求启动 Codex");
+                    } finally {
+                      setLaunching(false);
+                    }
                   }}
                 >
-                  启动原生 Codex
+                  {launching ? "连接中…" : m.macHost ? "启动并连接" : "启动原生 Codex"}
                 </button>
               </div>
             </div>
             <p>
-              普通启动的 Codex 可能没有开放调试端口。请先自行完全退出
-              Codex，再从这里启动。端口仅用于本机调试，请只在可信设备上使用。连接检查仅识别开放该端口的窗口。
+              {m.macHost
+                ? "路径留空时优先使用 Codex.app，其次是 ChatGPT.app。若应用已运行但未开放端口，请按 Command + Q 完全退出后再启动并连接。"
+                : "普通启动的 Codex 可能没有开放调试端口。请先自行完全退出 Codex，再从这里启动。"}
+              端口仅用于本机调试，请只在可信设备上使用。
             </p>
           </>
         )}
