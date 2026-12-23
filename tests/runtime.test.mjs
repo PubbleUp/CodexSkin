@@ -356,6 +356,55 @@ test("new chat composer body lets the themed surface show through", async (t) =>
 });
 
 
+test("composer suggestions and queued messages share a panel independent of menus", async (t) => {
+  const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<main class="main-surface">
+    <div role="menu">Menu</div>
+    <div data-composer-overlay-floating-ui="true"><ol>Annotations</ol></div>
+    <div data-composer-rail-item id="other">Other</div>
+  </main>`);
+  const theme = {
+    areas: {
+      menuBg: "#123456", overlayBg: "#224466", overlayBorder: "#884422",
+      overlayText: "#112233", overlayMuted: "#667788", overlayRadius: 9, overlayBlur: 6,
+      overlayHoverBg: "#112244", overlaySelectedBg: "#334455",
+    },
+    transparency: { overlayBg: 25, overlayBorder: 50 },
+  };
+  await page.evaluate(script + "(..." + JSON.stringify([theme, img, read("base.css"), "", "overlay"]) + ")");
+  await page.locator("main").evaluate(el => el.insertAdjacentHTML("beforeend", `
+    <div data-composer-overlay-floating-ui="true"><div id="picker">
+      <div role="listbox" data-mention-list-scroll-area>
+        <button role="option" aria-selected="true">File</button>
+        <button data-list-navigation-item aria-current="true">Skill</button>
+        <div class="text-codex-description">Add</div>
+      </div>
+    </div></div>
+    <div data-composer-rail-item id="queue">
+      <div class="vertical-scroll-fade-mask min-h-token-button-composer scrollbar-stable"><div>Queued</div></div>
+    </div>`));
+  const style = (selector, prop = "backgroundColor") =>
+    page.locator(selector).evaluate((el, key) => getComputedStyle(el)[key], prop);
+  for (const selector of ["#picker", "#queue"]) {
+    assert.equal(await style(selector), "color(srgb 0.133333 0.266667 0.4 / 0.75)", selector);
+    assert.equal(await style(selector, "borderColor"), "color(srgb 0.533333 0.266667 0.133333 / 0.5)");
+    assert.equal(await style(selector, "borderRadius"), "9px");
+    assert.equal(await style(selector, "backdropFilter"), "blur(6px)");
+  }
+  assert.equal(await style("[role=listbox]"), "rgba(0, 0, 0, 0)");
+  assert.equal(await style("[role=option]", "color"), "rgb(17, 34, 51)");
+  assert.equal(await style(".text-codex-description", "color"), "rgb(102, 119, 136)");
+  assert.equal(await style("[role=option]"), "rgb(51, 68, 85)");
+  assert.equal(await style("[aria-current]"), "rgb(51, 68, 85)");
+  await page.locator("[role=option]").hover();
+  assert.equal(await style("[role=option]"), "rgb(17, 34, 68)");
+  assert.equal(await style("[role=menu]"), "rgb(18, 52, 86)");
+  assert.equal(await style("ol"), "rgba(0, 0, 0, 0)");
+  assert.equal(await style("#other"), "rgba(0, 0, 0, 0)");
+});
+
 test("progress and command colors follow card lifecycle independently", async (t) => {
   const browser = await chromium.launch(process.platform === "win32" ? { channel: "msedge" } : {});
   t.after(() => browser.close());

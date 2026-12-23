@@ -72,6 +72,50 @@ ${preview} :is(p,span,div,li,button,strong,em):not(pre *,code *){color:${text}!i
 ${preview} button[aria-pressed="true"]{color:${bookmark}!important}
 `;
   }
+  function areaPixels(value, fallback) {
+    return Number.isFinite(value) ? Math.max(0, Math.min(40, value)) : fallback;
+  }
+  function composerOverlayCss(colors, transparency) {
+    // The floating host also wraps annotations. Only paint the suggestion panel.
+    const suggestions = '[data-composer-overlay-floating-ui="true"] div:has(> div[data-mention-list-scroll-area])';
+    const queueList = '.vertical-scroll-fade-mask.min-h-token-button-composer.scrollbar-stable';
+    const queue = `[data-composer-rail-item]:has(${queueList})`;
+    const panel = `html[data-cskin-skin="active"] :is(${suggestions}, ${queue})`;
+    const item = `${panel} :is([data-list-navigation-item], [role="option"], [role="menuitem"], ${queueList} > *)`;
+    const fill = (key, fallback) => areaBackground(colors, transparency, key, fallback) || fallback;
+    const surface = 'rgb(from var(--cskin-ds-panel-2) r g b / 1)';
+    const background = fill("overlayBg", surface);
+    const border = fill("overlayBorder", 'var(--cskin-ds-line)');
+    const text = codexPlusSkinAreaColor(colors.overlayText) || 'var(--cskin-ds-text)';
+    const muted = codexPlusSkinAreaColor(colors.overlayMuted) || 'var(--cskin-ds-muted)';
+    const tint = percent => `color-mix(in srgb,var(--cskin-ds-green) ${percent}%,${surface})`;
+    const hover = fill("overlayHoverBg", tint(9));
+    const selected = fill("overlaySelectedBg", tint(16));
+    return `
+${panel} {
+  background: ${background} !important;
+  border-color: ${border} !important;
+  border-radius: ${areaPixels(colors.overlayRadius, 14)}px !important;
+  backdrop-filter: blur(${areaPixels(colors.overlayBlur, 24)}px) !important;
+  color: ${text} !important;
+  --color-text: ${text} !important;
+  --color-text-primary: ${text} !important;
+  --color-text-secondary: ${muted} !important;
+  --color-text-tertiary: ${muted} !important;
+  --color-codex-description: ${muted} !important;
+  --suggestion-menu-header-background: ${background} !important;
+}
+${panel} > [data-mention-list-scroll-area] {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: inherit !important;
+}
+${item}, ${panel} .text-default, ${panel} [role="group"] .line-clamp-1 .text-secondary {color:${text} !important}
+${panel} :is(.text-codex-description,.text-secondary,.text-tertiary) {color:${muted} !important}
+${item}:is([aria-selected="true"],[aria-current="true"],[data-highlighted],.bg-secondary-ghost-hover) {background:${selected} !important}
+${item}:hover:not(:disabled,[aria-disabled="true"]) {background:${hover} !important}
+`;
+  }
   function codexPlusSkinAreaCss(colors,transparency={},inheritReplyBackground=false) {
     const rules = [];
     for (const [area, , selector] of codexPlusSkinAreas) {
@@ -96,8 +140,8 @@ ${preview} button[aria-pressed="true"]{color:${bookmark}!important}
         const blur = colors[area + "Blur"];
         const border = areaBackground(colors, transparency, area + "Border", "var(--cskin-ds-muted)");
         if (border) rules.push(`${card}{border-color:${border}!important}`);
-        if (Number.isFinite(radius)) rules.push(`${card}{border-radius:${n(radius,0,0,40)}px!important}`);
-        if (Number.isFinite(blur)) rules.push(`${card}{backdrop-filter:blur(${n(blur,0,0,40)}px) saturate(${area === "progress" ? 125 : 120}%) brightness(${area === "progress" ? 104 : 102}%)!important}`);
+        if (Number.isFinite(radius)) rules.push(`${card}{border-radius:${areaPixels(radius,0)}px!important}`);
+        if (Number.isFinite(blur)) rules.push(`${card}{backdrop-filter:blur(${areaPixels(blur,0)}px) saturate(${area === "progress" ? 125 : 120}%) brightness(${area === "progress" ? 104 : 102}%)!important}`);
         if (area === "command") {
           for (const status of ["Success", "Failure"]) {
             const color = codexPlusSkinAreaColor(colors["command" + status + "Text"]);
@@ -169,6 +213,7 @@ ${preview} button[aria-pressed="true"]{color:${bookmark}!important}
       }
     }
     rules.push(navigationRailCss(colors, transparency));
+    rules.push(composerOverlayCss(colors, transparency));
     return rules.join("\n");
   }
   function watchCommandResults(colors) {
