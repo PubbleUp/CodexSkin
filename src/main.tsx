@@ -2881,7 +2881,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
             : !saved.running ? "保存配置以重新连接网关。"
             : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
             : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
-            : "请重启 Codex 并在新对话中尝试生图。"}
+            : "正在等待 Codex 对话。首次启用后请重启 Codex。"}
         </small>
         {error && <small role="alert">{error}</small>}
         {draft && saved && (
