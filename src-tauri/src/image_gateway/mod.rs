@@ -152,11 +152,8 @@ impl Gateway {
         }
         // A manual reconnect follows the currently selected provider, including external edits.
         self.stop(dir)?;
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-        listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
         let http = proxy::client()?;
-        let route = Route::install(dir, &config_path()?, port, service.config.api_login)?;
+        let (route, listener) = Route::bind(dir, &config_path()?, service.config.api_login)?;
         let target = Arc::new(Mutex::new(Some(Arc::new(service))));
         let monitor = proxy::Monitor::default();
         let router = proxy::router(&route, http, target.clone(), monitor.clone());
@@ -201,6 +198,8 @@ pub fn init(app: &tauri::AppHandle) {
             let cfg = Config::load(dir)?;
             if cfg.enabled {
                 gateway.start(dir, cfg.service("")?)?;
+            } else {
+                Route::forget(dir)?;
             }
             Ok(())
         })();
@@ -277,7 +276,7 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
         settings::atomic_write(&dir.join(PREFS), &serde_json::to_vec(&cfg)?)?;
         let changed = match service {
             Some(s) => gateway.start(dir, s),
-            None => gateway.stop(dir),
+            None => gateway.stop(dir).and_then(|_| Route::forget(dir)),
         };
         if let Err(e) = changed {
             settings::atomic_write(&dir.join(PREFS), &serde_json::to_vec(&old)?)?;

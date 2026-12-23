@@ -1,8 +1,35 @@
 use super::*;
 use crate::codex_config::{commit, parse};
+use sha2::{Digest, Sha256};
+use std::net::TcpListener;
 use toml_edit::{DocumentMut, Item, TableLike, value};
 
 const JOURNAL: &str = "image-route.json";
+const RESUME: &str = "image-endpoint.json";
+
+// Codex caches the complete endpoint and its local header for the life of
+// the process. Retain only the loopback identity, never upstream credentials.
+#[derive(Serialize, Deserialize)]
+struct Endpoint {
+    scope: String,
+    port: u16,
+    path_id: String,
+    actor: Option<String>,
+}
+
+impl Endpoint {
+    fn read(dir: &Path, scope: &str, actor: bool) -> Option<Self> {
+        let saved: Self = serde_json::from_slice(&fs::read(dir.join(RESUME)).ok()?).ok()?;
+        if saved.scope != scope || saved.port < 1024 || saved.actor.is_some() != actor {
+            return None;
+        }
+        uuid::Uuid::parse_str(&saved.path_id).ok()?;
+        if let Some(token) = &saved.actor {
+            uuid::Uuid::parse_str(token).ok()?;
+        }
+        Some(saved)
+    }
+}
 pub(super) const ACTOR: &str = "x-openai-actor-authorization";
 
 #[derive(Serialize, Deserialize)]
@@ -194,7 +221,34 @@ fn replace(t: &mut dyn TableLike, key: &str, url: &str) {
 
 
 impl Route {
+    pub fn forget(dir: &Path) -> Result<()> {
+        let file = dir.join(RESUME);
+        if file.try_exists()? {
+            fs::remove_file(file)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub fn install(dir: &Path, path: &Path, port: u16, api_login: bool) -> Result<Self> {
+        Self::prepare(dir, path, api_login, |_| Ok((port, ()))) .map(|(route, _)| route)
+    }
+
+    pub fn bind(dir: &Path, path: &Path, api_login: bool) -> Result<(Self, TcpListener)> {
+        Self::prepare(dir, path, api_login, |preferred| {
+            let listener = TcpListener::bind(("127.0.0.1", preferred))
+                .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))?;
+            listener.set_nonblocking(true)?;
+            Ok((listener.local_addr()?.port(), listener))
+        })
+    }
+
+    fn prepare<T>(
+        dir: &Path,
+        path: &Path,
+        api_login: bool,
+        bind: impl FnOnce(u16) -> Result<(u16, T)>,
+    ) -> Result<(Self, T)> {
         let path = path
             .canonicalize()
             .context("找不到 Codex config.toml，请先运行 Codex 完成配置")?;
@@ -215,10 +269,7 @@ impl Route {
             path,
             provider,
             original: None,
-            local: format!(
-                "http://127.0.0.1:{port}/codex-skin/{}/v1",
-                uuid::Uuid::new_v4()
-            ),
+            local: String::new(),
             created_features: !doc.contains_key("features"),
             added_feature: feature.is_none(),
             auth: None,
@@ -251,18 +302,38 @@ impl Route {
                 "检测到 OPENAI_BASE_URL，请先在 Codex 配置中明确原始地址"
             );
         }
-        replace(t, key, &route.local);
         if route.provider != "openai" {
             route.auth = LocalAuth::install(t)?;
         }
+        let scope = format!("{:x}", Sha256::digest(serde_json::to_vec(&(
+            &route.path, &route.provider, &route.original, api_login,
+        ))?));
+        let saved = Endpoint::read(dir, &scope, route.auth.is_some());
+        let (port, listener) = bind(saved.as_ref().map_or(0, |s| s.port))?;
+        let endpoint = saved.filter(|s| s.port == port).unwrap_or_else(|| Endpoint {
+            scope,
+            port,
+            path_id: uuid::Uuid::new_v4().to_string(),
+            actor: route.local_token().map(str::to_owned),
+        });
+        if let (Some(auth), Some(token)) = (&mut route.auth, &endpoint.actor) {
+            auth.token.clone_from(token);
+            t.get_mut("http_headers")
+                .and_then(Item::as_table_like_mut)
+                .context("供应商 http_headers 格式无效")?
+                .insert(ACTOR, value(token));
+        }
+        route.local = format!("http://127.0.0.1:{port}/codex-skin/{}/v1", endpoint.path_id);
+        replace(t, key, &route.local);
         let journal = dir.join(JOURNAL);
         ensure!(!journal.exists(), "上次网关配置尚未恢复");
+        settings::atomic_write(&dir.join(RESUME), &serde_json::to_vec(&endpoint)?)?;
         settings::atomic_write(&journal, &serde_json::to_vec(&route)?)?;
         if let Err(e) = commit(&route.path, &before, doc) {
             let _ = fs::remove_file(journal);
             return Err(e);
         }
-        Ok(route)
+        Ok((route, listener))
     }
 
 
