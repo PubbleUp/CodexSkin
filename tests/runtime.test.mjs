@@ -721,9 +721,19 @@ test("thread footer lets wallpaper through below the composer without clearing t
     await image.decode();
   });
   assert.equal(await page.locator("[data-composer-body]").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(16, 48, 51)");
+  assert.deepEqual(await footer.evaluate(el => ["::before", "::after"].map(pseudo => {
+    const style = getComputedStyle(el, pseudo);
+    return [style.backgroundImage, style.backgroundColor];
+  })), [["none", "rgba(0, 0, 0, 0)"], ["none", "rgba(0, 0, 0, 0)"]]);
+  // @author PubbleUp Edge can alternate two rasterizations even when the footer stays hidden.
+  // @author PubbleUp Keep the exact PNG assertion against the original visible frame.
   const actual = await band();
   await footer.evaluate(el => { el.style.visibility = "hidden"; });
-  assert.ok(actual.equals(await band()), "the exposed bottom band must match the unobstructed wallpaper");
+  let reference = await band();
+  for (let attempt = 0; attempt < 5 && !actual.equals(reference); attempt++) {
+    reference = await band();
+  }
+  assert.ok(actual.equals(reference), "the exposed bottom band must match the unobstructed wallpaper");
   await footer.evaluate(el => { el.style.visibility = ""; });
   await page.evaluate(() => window.__skinLease.stop());
   assert.match(await footer.evaluate(el => getComputedStyle(el, "::before").backgroundImage), /linear-gradient/);

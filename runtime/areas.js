@@ -1,4 +1,13 @@
-  // Paint one surface per bubble. The user anchor itself may span the conversation column.
+  // @author PubbleUp Keep structural tests off the stylesheet's invalidation path.
+  const areaPredicates = [];
+  function structural(owner, relative, dependencies = relative, classes = 1, tags = 0) {
+    const attribute = "data-cskin-area-" + areaPredicates.length;
+    const selector = ":has(" + relative + ")";
+    areaPredicates.push({owner, selector, attribute, dependencies});
+    if (classes === 1 && !tags) return "[" + attribute + "]";
+    const weight = "[data-cskin-weight]".repeat(classes) + ":is(cskin-weight)".repeat(tags);
+    return ":is(:where([" + attribute + "]),:not(*)" + weight + ")";
+  }
   const userBubble='[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]';
   const userAnchor='[data-local-conversation-user-anchor]';
   const userBody='[data-user-message-bubble]';
@@ -6,20 +15,27 @@
   const assistantRole='[data-message-author-role="assistant"]';
   const agentMessage='[data-content-type="agentMessage"]';
   const replyBody='[data-markdown-text-style="assistant-message"]';
-  const promptSurface=`${userAnchor} ${userBubble}, ${userBody}:not(${userBubble} *):not(:has(${userBubble})), [data-message-author-role="user"]:not(:has(${userBody},${userBubble})):not(${userBody} *,${userBubble} *), ${userAnchor}:not(:has(${userBody},${userBubble},[data-message-author-role="user"]))`;
+  const userRole = '[data-message-author-role="user"]';
+  const userContents = userBody + ',' + userBubble;
+  const promptSurface = [
+    `${userAnchor} ${userBubble}`,
+    `${userBody}:not(${userBubble} *):not(${structural(userBody,userBubble,userBubble,3)})`,
+    `${userRole}:not(${structural(userRole,userContents,userContents,3)}):not(${userBody} *,${userBubble} *)`,
+    `${userAnchor}:not(${structural(userAnchor,userContents+','+userRole,undefined,3)})`,
+  ].join(", ");
   // The annotation owns the padding and rounded border while streaming or expanding a step.
   // On finalization it moves inside the final card, which then owns the only painted layer.
   const stepBubble='[data-response-annotation-conversation][data-response-annotation-target]';
   const summaryPanel = '[data-summary-panel-variant="summary"]';
-  const summaryDock = `aside[data-app-shell-focus-area="right-panel"]:is([data-pip-obstacle="thread-summary-panel"], :has(${summaryPanel}))`;
+  const summaryDock = `aside[data-app-shell-focus-area="right-panel"]:is([data-pip-obstacle="thread-summary-panel"], ${structural("aside",summaryPanel)})`;
   // The dock title is rendered in a separate slot in the app title bar.
-  const summaryTitle = 'header[data-app-shell-titlebar] > [class~="end-0"][class~="border-s"]:has(> div > h2[class~="pe-24"])';
+  const summaryTitle = 'header[data-app-shell-titlebar] > [class~="end-0"][class~="border-s"]' + structural('.end-0.border-s','> div > h2[class~="pe-24"]','h2.pe-24',1,2);
   const summarySurface = `${summaryDock}, ${summaryPanel}:not(${summaryDock} *)`;
   const replySurface = [assistantBubble, stepBubble, assistantRole, agentMessage, replyBody]
     .map((selector, index, selectors) => {
-      if (!index) return selector;
+      if (index < 2) return selector;
       const preferred = selectors.slice(0, index).join(",");
-      return `${selector}:not(:is(${preferred}) *):not(:has(${preferred}))`;
+      return `${selector}:not(:is(${preferred}) *):not(${structural(selector,preferred,preferred,2)})`;
     }).filter((_, index) => index !== 1).join(", ");
   const codexPlusSkinAreas = [
     ["nav", "顶部导航栏", '[class~="group/application-menu-top-bar"], [class*="ApplicationMenuTopBar"], [data-app-shell-titlebar], .app-header-tint'],
@@ -42,6 +58,7 @@
   }
   function navigationRailCss(colors, transparency) {
     const rail = 'html[data-cskin-skin="active"] [data-thread-user-message-navigation-rail-list]';
+    const scrub = structural('[data-thread-user-message-navigation-rail-list]', '[data-scrub-target]');
     const item = '[data-thread-user-message-navigation-item-id]';
     const marker = `${rail} ${item} > span`;
     const normal = codexPlusSkinAreaColor(colors.railMarker) || 'color-mix(in srgb,var(--cskin-ds-text) 52%,var(--cskin-ds-bg))';
@@ -62,10 +79,10 @@
 ${wrapper}:has(> [data-side="left"]${popup}){translate:-8px 0!important}
 ${wrapper}:has(> [data-side="right"]${popup}){translate:calc(-100% - var(--radix-popper-anchor-width, 36px) - 8px) 0!important}
 ${marker}{color:${normal}!important;opacity:1!important}
-${rail}:where(:not(:hover):not(:has([data-scrub-target]))) ${item}[aria-current="true"] > span{color:${active}!important}
+${rail}:where(:not(:hover):not(${scrub})) ${item}[aria-current="true"] > span{color:${active}!important}
 ${marker}[data-bookmarked]{color:${bookmark}!important}
 ${rail} ${item}:is(:focus-visible,[data-scrub-target]) > span,
-${rail}:where(:not([data-scrubbing]):not(:has([data-scrub-target]))) ${item}:hover > span{color:${hover}!important}
+${rail}:where(:not([data-scrubbing]):not(${scrub})) ${item}:hover > span{color:${hover}!important}
 html[data-cskin-skin="active"] [role="dialog"]:has(> [data-thread-user-message-navigation-tooltip-preview]){background:transparent!important;border-color:transparent!important;box-shadow:none!important;backdrop-filter:none!important}
 ${preview}{background:${fill}!important;color:${text}!important;--color-text:${text}!important;--color-text-primary:${text}!important;--color-text-secondary:${text}!important;--color-text-tertiary:${text}!important;--color-codex-description:${text}!important;--color-border:${border}!important;--tw-ring-color:${border}!important;outline:1px solid ${border}!important;outline-offset:-1px!important}
 ${preview} :is(p,span,div,li,button,strong,em):not(pre *,code *){color:${text}!important}
@@ -79,7 +96,7 @@ ${preview} button[aria-pressed="true"]{color:${bookmark}!important}
     // The floating host also wraps annotations. Only paint the suggestion panel.
     const suggestions = '[data-composer-overlay-floating-ui="true"] div:has(> div[data-mention-list-scroll-area])';
     const queueList = '.vertical-scroll-fade-mask.min-h-token-button-composer.scrollbar-stable';
-    const queue = `[data-composer-rail-item]:has(${queueList})`;
+    const queue = `[data-composer-rail-item]${structural("[data-composer-rail-item]",queueList,queueList,3)}`;
     const panel = `html[data-cskin-skin="active"] :is(${suggestions}, ${queue})`;
     const item = `${panel} :is([data-list-navigation-item], [role="option"], [role="menuitem"], ${queueList} > *)`;
     const fill = (key, fallback) => areaBackground(colors, transparency, key, fallback) || fallback;
@@ -139,9 +156,11 @@ ${item}:hover:not(:disabled,[aria-disabled="true"]) {background:${hover} !import
         const radius = colors[area + "Radius"];
         const blur = colors[area + "Blur"];
         const border = areaBackground(colors, transparency, area + "Border", "var(--cskin-ds-muted)");
-        if (border) rules.push(`${card}{border-color:${border}!important}`);
-        if (Number.isFinite(radius)) rules.push(`${card}{border-radius:${areaPixels(radius,0)}px!important}`);
-        if (Number.isFinite(blur)) rules.push(`${card}{backdrop-filter:blur(${areaPixels(blur,0)}px) saturate(${area === "progress" ? 125 : 120}%) brightness(${area === "progress" ? 104 : 102}%)!important}`);
+        const declarations = [];
+        if (border) declarations.push(`border-color:${border}!important`);
+        if (Number.isFinite(radius)) declarations.push(`border-radius:${areaPixels(radius,0)}px!important`);
+        if (Number.isFinite(blur)) declarations.push(`backdrop-filter:blur(${areaPixels(blur,0)}px) saturate(${area === "progress" ? 125 : 120}%) brightness(${area === "progress" ? 104 : 102}%)!important`);
+        if (declarations.length) rules.push(`${card}{${declarations.join(";")}}`);
         if (area === "command") {
           for (const status of ["Success", "Failure"]) {
             const color = codexPlusSkinAreaColor(colors["command" + status + "Text"]);
@@ -219,7 +238,8 @@ ${item}:hover:not(:disabled,[aria-disabled="true"]) {background:${hover} !import
   function watchCommandResults(colors) {
     if (![colors.commandSuccessText, colors.commandFailureText].some(codexPlusSkinAreaColor)) return;
     const selector = "[data-local-conversation-item-target-ids]";
-    function update(el) {
+    const cards = new Map();
+    function update(el, mark) {
       const header = el.querySelector('summary,button,[role="button"]') || el;
       const label = (header.getAttribute("aria-label") || header.textContent).trim();
       const status = header.dataset.status || el.dataset.status;
@@ -227,27 +247,29 @@ ${item}:hover:not(:disabled,[aria-disabled="true"]) {background:${hover} !import
         : /^(success|succeeded)$/i.test(status) ? "Success"
         : /^(命令执行未成功|命令执行失败|Command failed\b)/i.test(label) ? "Failure"
         : /^(命令已在.+?运行完成|命令执行成功|Command (?:completed|succeeded)\b)/i.test(label) ? "Success" : "";
-      if (result) el.dataset.cskinResult = result;
-      else el.removeAttribute("data-cskin-result");
+      mark(el, "data-cskin-result", result || null, "commandWrites");
     }
-    document.querySelectorAll(selector).forEach(update);
-    const observer = new MutationObserver(records => {
-      const cards = new Set();
-      for (const record of records) {
-        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-        const card = target?.closest(selector);
-        if (card) cards.add(card);
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          if (node.matches(selector)) cards.add(node);
-          node.querySelectorAll(selector).forEach(el => cards.add(el));
+    const release = el => {
+      cards.get(el)?.disconnect();
+      cards.delete(el);
+      if (el.hasAttribute("data-cskin-result")) el.removeAttribute("data-cskin-result");
+    };
+    return {
+      selector,
+      sync(el, mark, metrics) {
+        if (!el.isConnected || !el.matches(selector)) {
+          if (cards.has(el)) release(el);
+          return;
         }
-      }
-      cards.forEach(update);
-    });
-    observer.observe(document.body, {subtree:true, childList:true, characterData:true, attributeFilter:["data-status","aria-label","data-local-conversation-item-target-ids"]});
-    return () => {
-      observer.disconnect();
-      document.querySelectorAll("[data-cskin-result]").forEach(el => el.removeAttribute("data-cskin-result"));
+        if (cards.has(el)) return;
+        const observer = new MutationObserver(() => {
+          metrics.observerCalls++;
+          if (el.isConnected && el.matches(selector)) update(el, mark);
+        });
+        observer.observe(el, {childList:true, subtree:true, characterData:true, attributeFilter:["aria-label","data-status"]});
+        cards.set(el, observer);
+        update(el, mark);
+      },
+      stop() { for (const el of cards.keys()) release(el); },
     };
   }

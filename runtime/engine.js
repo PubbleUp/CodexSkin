@@ -1,4 +1,4 @@
-((cssText, artDataUrl, themeConfig) => {
+((cssText, artDataUrl, themeConfig, areaPredicates = [], commands, canUpdate) => {
   const SELECTOR_CONTRACT = {"schema":"codex-dream-skin-selectors/1","selectors":[{"key":"shell-main","selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"])","tier":"L1","scope":"all","required":true},{"key":"left-panel","selector":"aside.app-shell-left-panel","tier":"L1","scope":"all","required":true},{"key":"header-tint","selector":"header:is(.app-header-tint, [data-app-shell-header-edge-scroll], [class*=\"_Header_\"])","tier":"L1","scope":"all","required":true},{"key":"main-content-top-fade","selector":":is(.app-shell-main-content-top-fade, [data-app-shell-main-content-top-fade]:not(:has(*)), [class*=\"_MainContentTopFade_\"])","tier":"L2","scope":"all","required":false},{"key":"home-icon","selector":"[data-testid=\"home-icon\"]","tier":"L1","scope":"home","required":true},{"key":"home-route","selector":"[role=\"main\"]:has([data-testid=\"home-icon\"])","tier":"L1","scope":"home","required":true},{"key":"home-route-css","selector":"[role=\"main\"]","tier":"L1","scope":"home","required":true},{"key":"home-banners","selector":".home-banners","tier":"L2","scope":"home","required":false},{"key":"composer-chrome","selector":":is(.composer-surface-chrome, [class*=\"_ComposerLayoutRoot_\"], [data-composer-surface-variant][data-composer-radius-variant])","tier":"L2","scope":"home+thread","required":false},{"key":"composer-toolbar","selector":":is(.composer-surface-chrome [class*=\"_footer_\"], [class*=\"_ComposerLayoutRoot_\"] [class*=\"_ComposerLayoutFooter_\"], [data-composer-surface-variant][data-composer-radius-variant] :is([data-composer-footer-responsive], [class*=\"_ComposerLayoutFooter_\"], [class*=\"_footer_\"]))","tier":"L2","scope":"home+thread","required":false},{"key":"home-utility","selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","tier":"L2","scope":"home","required":false},{"key":"game-source","selector":"[data-feature=\"game-source\"]","tier":"L2","scope":"home","required":false},{"key":"home-suggestions","selector":".group\\/home-suggestions","tier":"L2","scope":"home","required":false},{"key":"project-selector","selector":".group\\/project-selector","tier":"L2","scope":"home config","required":false},{"key":"markdown","selector":"[class*=\"_markdown\"]","tier":"L2","scope":"thread","required":false},{"key":"thread-surface","selector":".thread-scroll-container","tier":"L2","scope":"thread","required":false},{"key":"message","selector":":is([data-message-author-role], [data-local-conversation-user-anchor], [data-local-conversation-final-assistant])","tier":"L2","scope":"thread","required":false},{"key":"settings-panel","selector":"[data-settings-panel-slug=\"general-settings\"]","tier":"L2","scope":"settings","required":false},{"key":"appearance-radio","selector":"input[name=\"appearance-theme\"]","tier":"L2","scope":"settings","required":false},{"key":"overlay-menu","selector":"[role=\"menu\"]","tier":"L2","scope":"overlay","required":false},{"key":"overlay-dialog","selector":"[role=\"dialog\"]","tier":"L2","scope":"overlay","required":false},{"key":"overlay-popper","selector":"[data-radix-popper-content-wrapper]","tier":"L2","scope":"overlay","required":false}],"stableTestids":["app-shell-header-context-menu-surface","home-icon","theme-preview"]};
   const STATE_KEY = "__CODEX_SKIN_ENGINE_STATE__";
   const DISABLED_KEY = "__CODEX_SKIN_ENGINE_DISABLED__";
@@ -36,10 +36,10 @@
     window[DISABLED_KEY] = true;
     return;
   }
-  const VERSION = "1.2.0";
+  const VERSION = "1.3.0";
   const STYLE_REVISION = themeConfig.revision;
   const PAYLOAD_REVISION = themeConfig.revision;
-  const THEME = themeConfig && typeof themeConfig === "object" ? themeConfig : {};
+  let THEME = themeConfig && typeof themeConfig === "object" ? themeConfig : {};
   // Only adapt declarations in the already validated community layer. Keep
   // foregrounds, borders and element opacity intact. Relative colors preserve
   // authored RGB/alpha (including percentages); local preferences replace alpha
@@ -59,32 +59,48 @@
     );
     cssText = cssText.slice(0, communityStart) + communityCss;
   }
-  // Cache structural :has() predicates as element markers. Chromium otherwise
-  // re-evaluates these stylesheet conditions during every native hover update.
-  const CSS_PREDICATES = [{"selector":":has([role=\"main\"])","attribute":"data-cskin-has-0","branches":[{"selector":"[role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-0]), :is(* [role=\"main\"]):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"]))","attribute":"data-cskin-has-1","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"])","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-1]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"])):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"])","attribute":"data-cskin-has-2","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-2]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"_MainContentSurface_\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]):not(*))"},{"selector":":has([data-testid=\"home-icon\"])","attribute":"data-cskin-has-3","branches":[{"selector":"[data-testid=\"home-icon\"]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-3]), :is(* [data-testid=\"home-icon\"]):not(*))"},{"selector":":has(> .home-banners)","attribute":"data-cskin-has-4","branches":[{"selector":".home-banners","relation":"child"}],"replacement":":is(:where([data-cskin-has-4]), :is(* > .home-banners):not(*))"},{"selector":":has([data-cskin-ds-part=\"main\"])","attribute":"data-cskin-has-5","branches":[{"selector":"[data-cskin-ds-part=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-5]), :is(* [data-cskin-ds-part=\"main\"]):not(*))"},{"selector":":has([data-cskin-ds-part=\"main\"], [data-cskin-ds-part=\"home\"])","attribute":"data-cskin-has-6","branches":[{"selector":"[data-cskin-ds-part=\"main\"]","relation":"descendant"},{"selector":"[data-cskin-ds-part=\"home\"]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-6]), :is(* [data-cskin-ds-part=\"main\"], * [data-cskin-ds-part=\"home\"]):not(*))"},{"selector":":has(:is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"]))","attribute":"data-cskin-has-7","branches":[{"selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-7]), :is(* :is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])):not(*))"},{"selector":":has(input[type=\"text\"])","attribute":"data-cskin-has-8","branches":[{"selector":"input[type=\"text\"]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-8]), :is(* input[type=\"text\"]):not(*))"},{"selector":":has(> input[type=\"text\"])","attribute":"data-cskin-has-9","branches":[{"selector":"input[type=\"text\"]","relation":"child"}],"replacement":":is(:where([data-cskin-has-9]), :is(* > input[type=\"text\"]):not(*))"},{"selector":":has([data-codex-composer-root])","attribute":"data-cskin-has-10","branches":[{"selector":"[data-codex-composer-root]","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-10]), :is(* [data-codex-composer-root]):not(*))"},{"selector":":has(*)","attribute":"data-cskin-has-11","branches":[{"selector":"*","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-11]), :is(* *):not(*))"},{"selector":":has(> .horizontal-scroll-fade-mask .group\\/project-selector)","attribute":"data-cskin-has-12","branches":[{"selector":".horizontal-scroll-fade-mask .group\\/project-selector","relation":"child"}],"replacement":":is(:where([data-cskin-has-12]), :is(* > .horizontal-scroll-fade-mask .group\\/project-selector):not(*))"},{"selector":":has(> [data-mention-list-scroll-area])","attribute":"data-cskin-has-13","branches":[{"selector":"[data-mention-list-scroll-area]","relation":"child"}],"replacement":":is(:where([data-cskin-has-13]), :is(* > [data-mention-list-scroll-area]):not(*))"},{"selector":":has(~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-cskin-has-14","branches":[{"selector":"[role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table","relation":"sibling"}],"replacement":":is(:where([data-cskin-has-14]), :is(* ~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has([data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-cskin-has-15","branches":[{"selector":"[data-testid=\"image-preview-dismiss-area\"] table","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-15]), :is(* [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has(table)","attribute":"data-cskin-has-16","branches":[{"selector":"table","relation":"descendant"}],"replacement":":is(:where([data-cskin-has-16]), :is(* table):not(*))"}]
-    .concat([
-      // 补齐首页输入框和社区全图模式遗漏的条件；保留原 :has() 的权重。
-      {
-        selector: ':has([data-composer-home-utility-bar-position="above"])',
-        attribute: "data-cskin-has-home-utility-above",
-        owner: '[data-codex-composer-root][data-composer-placement="home"]',
-        branches: [{ selector: '[data-composer-home-utility-bar-position="above"]', relation: "descendant" }],
-        replacement: ':is(:where([data-cskin-has-home-utility-above]), [data-composer-home-utility-bar-position="above"]:not(*))',
-      },
-      {
-        selector: ':has(:is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"]))',
-        attribute: "data-cskin-has-timeline-composer",
-        owner: '[data-app-action-timeline-scroll] > [class~="pointer-events-none"][class~="absolute"]',
-        branches: [{ selector: ':is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"])', relation: "descendant" }],
-        replacement: ':is(:where([data-cskin-has-timeline-composer]), :is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"]):not(*))',
-      },
-    ])
-    .filter((item) => cssText.includes(item.selector));
-  for (const { selector, replacement } of CSS_PREDICATES) {
+  // @author PubbleUp The owner and dependency selectors describe the built-in CSS only.
+  const mainSurface = SELECTOR_CONTRACT.selectors.find(s => s.key === "shell-main").selector;
+  const activeMain = mainSurface + ':not([data-app-shell-active-page="false"], [data-app-shell-active-page="false"] *)';
+  const homeUtility = ':is([class*="_homeUtilityBar_"], [class*="_ComposerHomeUtilityBar_"])';
+  const composer = ':is(.composer-surface-chrome, [class*="_ComposerLayoutRoot_"])';
+  const preview = '[data-testid="image-preview-dismiss-area"]';
+  const shellPredicates = [
+    [mainSurface, '[role="main"]'],
+    ["html", mainSurface],
+    ["html", activeMain + ' [role="main"]'],
+    ['[role="main"]', '[data-testid="home-icon"]'],
+    [null, "> .home-banners", ".home-banners"],
+    [null, '[data-cskin-ds-part="main"]', '[data-cskin-ds-part="home"]'],
+    ["body", '[data-cskin-ds-part="main"], [data-cskin-ds-part="home"]'],
+    ['[role="main"]', homeUtility],
+    ["div.sticky", 'input[type="text"]'],
+    ["div.no-drag", '> input[type="text"]'],
+    ["[data-sticky]", "[data-codex-composer-root]"],
+    ["[data-app-shell-main-content-top-fade]", "*"],
+    [null, "> .horizontal-scroll-fade-mask .group\\/project-selector", ".horizontal-scroll-fade-mask"],
+    [null, "> [data-mention-list-scroll-area]", "[data-mention-list-scroll-area]"],
+    [".codex-dialog-overlay", '~ [role="dialog"] ' + preview + " table"],
+    ['[role="dialog"]', preview + " table"],
+    [null, "table", preview, true],
+    ['[data-codex-composer-root][data-composer-placement="home"]', '[data-composer-home-utility-bar-position="above"]'],
+    ['[data-app-action-timeline-scroll] > .pointer-events-none.absolute', composer],
+    ['.pointer-events-none.absolute', '> [data-thread-scroll-footer] [data-thread-composer-backdrop] [data-composer-body]'],
+    [null, "> div[data-mention-list-scroll-area]", "div[data-mention-list-scroll-area]"],
+  ].map(([owner, relative, anchor, children], index) => {
+    const attribute = "data-cskin-has-" + index;
+    const selector = ":has(" + relative + ")";
+    return {attribute, selector, owner, anchor, children, relative};
+  }).filter(rule => cssText.includes(rule.selector));
+  for (const {attribute, selector, relative} of shellPredicates) {
+    const weight = relative.replace(/^[>~] /, "");
+    const replacement = relative === "*" ? ":where([" + attribute + "])"
+      : ":is(:where([" + attribute + "]),:is(" + weight + "):not(*))";
     cssText = cssText.replaceAll(selector, replacement);
   }
-  const ART = THEME.art && typeof THEME.art === "object" ? THEME.art : {};
-  const ART_METADATA = THEME.artMetadata && typeof THEME.artMetadata === "object"
+  const localPredicates = areaPredicates.filter(rule => cssText.includes("[" + rule.attribute + "]"));
+  let ART = THEME.art && typeof THEME.art === "object" ? THEME.art : {};
+  let ART_METADATA = THEME.artMetadata && typeof THEME.artMetadata === "object"
     ? THEME.artMetadata : null;
   const ANALYSIS_CACHE_KEY = "__CODEX_SKIN_ENGINE_ANALYSIS_CACHE__";
   const THEME_VARIABLES = [
@@ -123,6 +139,7 @@
   window[ANALYSIS_CACHE_KEY] = analysisCache;
   let artAnalysis = typeof THEME.artKey === "string" ? analysisCache.get(THEME.artKey) ?? null : null;
   let analysisTimer = null;
+  let cancelAnalysis;
   let rootObserver = null;
   let partObserver = null;
   let bodyReadyHandler = null;
@@ -132,6 +149,9 @@
   const now = () => typeof performance === "object" && typeof performance.now === "function"
     ? performance.now() : Date.now();
   const metrics = {
+    ensureMs: 0, maxEnsureMs: 0, fullScans: 0, scannedNodes: 0, observerCalls: 0,
+    predicateMatches: 0, skippedWrites: 0, cacheHits: 0, cacheMisses: 0,
+    cssCompiles: 1, cssInjections: 0, commandWrites: 0,
     ensureCalls: 0,
     rootPasses: 0,
     routePasses: 0,
@@ -153,36 +173,53 @@
   };
 
   const previous = window[STATE_KEY];
+  const contract = JSON.stringify([shellPredicates, localPredicates, !!commands]);
+  if (canUpdate && window.__skinLease?.verified !== false && previous?.version === VERSION && window.__skinLease?.canUpdate && !THEME.companion &&
+      artDataUrl.startsWith("data:image/") && !COMPOSER_BORDER_BRIDGES.length &&
+      previous.update?.(THEME, artDataUrl, cssText, contract)) {
+    window.__skinLease.detach();
+    return {installed:true};
+  }
+  window.__skinLease?.stop();
   if (typeof previous?.cleanup === "function") previous.cleanup();
   window[DISABLED_KEY] = false;
 
   const existingStyleRegistry = window[STYLE_REGISTRY_KEY];
   const styleRegistry = existingStyleRegistry instanceof Set ? existingStyleRegistry : new Set();
   window[STYLE_REGISTRY_KEY] = styleRegistry;
-  const artUrl = (() => {
+  const makeArtUrl = (artDataUrl) => {
     const comma = artDataUrl.indexOf(",");
     const mime = /^data:([^;,]+)/.exec(artDataUrl)?.[1] || "image/png";
-    const binary = atob(artDataUrl.slice(comma + 1));
+    const encoded = artDataUrl.slice(comma + 1);
+    if (typeof Uint8Array.fromBase64 === "function") {
+      return URL.createObjectURL(new Blob([Uint8Array.fromBase64(encoded)], { type: mime }));
+    }
+    const binary = atob(encoded);
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
     return URL.createObjectURL(new Blob([bytes], { type: mime }));
-  })();
+  };
+  let artUrl = makeArtUrl(artDataUrl);
 
   const cssString = (value) => JSON.stringify(String(value ?? ""));
 
+  const rootStyles = new Map();
+  const rootAttributes = new Map();
   const setStyleProperty = (root, name, value) => {
+    rootStyles.set(name, value);
     if (root.style.getPropertyValue(name) !== value) {
       root.style.setProperty(name, value);
       metrics.styleWrites += 1;
-    }
+    } else metrics.skippedWrites++;
   };
 
   const setAttribute = (root, name, value) => {
     const normalized = String(value);
+    rootAttributes.set(name, normalized);
     if (root.getAttribute(name) !== normalized) {
       root.setAttribute(name, normalized);
       metrics.attributeWrites += 1;
-    }
+    } else metrics.skippedWrites++;
   };
 
   const parseRgb = (value) => {
@@ -435,7 +472,8 @@
         panelAlpha ?? 0.94,
       );
       if (accentInk) setStyleProperty(root, "--cskin-ds-on-accent", accentInk);
-    }
+      else root.style.removeProperty("--cskin-ds-on-accent");
+    } else root.style.removeProperty("--cskin-ds-on-accent");
     const publicColors = {
       "--cskin-ds-theme-color-background": `rgb(${rgbString(variables["--cskin-ds-bg"])} / ${backgroundAlpha})`,
       "--cskin-ds-theme-color-panel": `rgb(${rgbString(variables["--cskin-ds-panel"])} / ${panelAlpha})`,
@@ -536,11 +574,14 @@
     const finish = (value) => {
       if (settled) return;
       settled = true;
+      cancelAnalysis = null;
+      image.onload = image.onerror = null;
       if (analysisTimer) clearTimeout(analysisTimer);
       analysisTimer = null;
       metrics.analysisMs = Number((now() - startedAt).toFixed(3));
       resolve(value);
     };
+    cancelAnalysis = () => finish(null);
     analysisTimer = setTimeout(() => finish(null), 6000);
     image.onerror = () => finish(null);
     image.onload = () => {
@@ -669,6 +710,7 @@
   });
 
   const installStyle = () => {
+    metrics.cssInjections++;
     try {
       if (!("adoptedStyleSheets" in document) || typeof CSSStyleSheet !== "function") {
         throw new Error("Constructable stylesheets are unavailable");
@@ -698,25 +740,48 @@
 
   const ensureStyle = () => {
     if (styleMode === "adopted" && styleSheet) {
+      if (styleSheet.disabled) {
+        styleSheet.disabled = false;
+        metrics.styleRepairs++;
+      }
+      if (styleSheet.cssRules.length !== ruleCount) {
+        styleSheet.replaceSync(cssText);
+        metrics.cssInjections++;
+        metrics.styleRepairs++;
+      }
       const current = [...document.adoptedStyleSheets];
       if (!current.includes(styleSheet)) {
         document.adoptedStyleSheets = [...current, styleSheet];
+        metrics.cssInjections++;
         metrics.styleRepairs += 1;
       }
       return;
     }
+    if (styleNode?.disabled) {
+      styleNode.disabled = false;
+      metrics.styleRepairs++;
+    }
+    if (styleNode && styleNode.textContent !== cssText) {
+      styleNode.textContent = cssText;
+      metrics.styleRepairs++;
+      metrics.cssInjections++;
+    }
     if (styleNode && document.getElementById(STYLE_ID) !== styleNode) {
       document.getElementById(STYLE_ID)?.remove();
       (document.head || document.documentElement).appendChild(styleNode);
+      metrics.cssInjections++;
       metrics.styleRepairs += 1;
     }
   };
 
   installStyle();
+  let ruleCount = styleSheet?.cssRules.length;
 
   const applyRootState = (root) => {
     metrics.rootPasses += 1;
     ensureStyle();
+    rootStyles.clear();
+    rootAttributes.clear();
     const shell = resolvedShell();
     setAttribute(root, "data-cskin-skin", "active");
     setAttribute(root, SHELL_ATTR, shell);
@@ -726,14 +791,46 @@
     return shell;
   };
 
-  // Codex 26.930 retains previous routes in the DOM. Their anchors must not
-  // select the active scope or receive public theme-part markers.
+  function repair() {
+    ensureStyle();
+    const root = document.documentElement;
+    for (const [name, value] of rootAttributes) {
+      if (root.getAttribute(name) !== value) setAttribute(root, name, value);
+    }
+    for (const [name, value] of rootStyles) {
+      if (root.style.getPropertyValue(name) !== value) setStyleProperty(root, name, value);
+    }
+  }
+
+  // @author PubbleUp Only shell landmarks participate in route/fallback resolution.
+  const landmarks = [
+    "html", "body", "main", "aside", "header", "nav[aria-label]", "textarea", "input",
+    "[contenteditable=true]", '[role="textbox"]', '[role="main"]', '[role="dialog"]', '[role="menu"]',
+    "[data-radix-popper-content-wrapper]", "[data-settings-panel-slug]", '[data-testid="theme-preview"]',
+    '[data-testid="home-icon"]', '[data-feature="game-source"]', ".thread-scroll-container",
+    ".group\\/project-selector", ".horizontal-scroll-fade-mask", ".home-banners", homeUtility,
+    ".composer-surface-chrome", '[class*="_ComposerLayoutRoot_"]', "[data-composer-surface-variant]",
+    "[data-composer-footer-responsive]", '[class*="_ComposerLayoutFooter_"]', '[class*="_footer_"]',
+    "div.sticky","div.no-drag","[data-sticky]","[data-codex-composer-root]","[data-composer-home-utility-bar-position]",
+    "[data-app-shell-main-content-top-fade]", "[data-mention-list-scroll-area]", ".codex-dialog-overlay",
+    preview, ".pointer-events-none.absolute", "[data-thread-scroll-footer]", "[data-thread-composer-backdrop]",
+    "[data-composer-body]", "[data-app-action-timeline-scroll]", "[data-app-shell-active-page]",
+  ].join(",");
+  const messageSelector = selectorByKey.get("message").selector;
+  const bubble = '[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]';
+  const shellNodes = new Set();
+  let ordered = [];
+  const queries = new Map();
   const queryAll = (selector) => {
     if (!selector) return [];
-    try {
-      return [...document.querySelectorAll(selector)]
-        .filter((node) => !node.closest?.('[data-app-shell-active-page="false"]'));
-    } catch { return []; }
+    if (queries.has(selector)) {
+      metrics.cacheHits++;
+      return queries.get(selector);
+    }
+    metrics.cacheMisses++;
+    const nodes = ordered.filter(node => node.matches(selector));
+    queries.set(selector, nodes);
+    return nodes;
   };
   const selectorHit = (key) => queryAll(selectorByKey.get(key)?.selector).length > 0;
   const stableTestidHit = (testid) => queryAll(stableTestidSelector(testid)).length > 0;
@@ -840,14 +937,6 @@
       composerBorderRestores.set(node, saved);
     }
   };
-  const resolvedMessageNodes = () => selectorNodes("message").map((node) => {
-    if (!node?.hasAttribute?.("data-local-conversation-user-anchor")) return node;
-    // Current Codex user anchors span the conversation column. Prefer the
-    // adaptive native bubble, while retaining the older anchor as a fallback.
-    return node.querySelector?.(
-      '[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]',
-    ) ?? node;
-  });
   const refreshParts = () => {
     metrics.partPasses += 1;
     const desired = new Map();
@@ -860,7 +949,6 @@
     addPart(desired, "main", [...selectorNodes("shell-main"), ...fallbackMainNodes()]);
     addPart(desired, "project-list", selectorNodes("project-selector"));
     addPart(desired, "thread", selectorNodes("thread-surface"));
-    addPart(desired, "message", resolvedMessageNodes());
     const composerNodes = [...selectorNodes("composer-chrome"), ...fallbackComposerNodes()];
     addPart(desired, "composer", composerNodes);
     addPart(desired, "composer-toolbar", [
@@ -873,87 +961,183 @@
 
     for (const node of partNodes) {
       if (!desired.has(node)) {
-        node.removeAttribute?.(PART_ATTR);
-        metrics.partWrites += 1;
+        mark(node, PART_ATTR, null, "partWrites");
+        if (messages.has(node)) dirtyMessages.add(node);
       }
     }
     partNodes.clear();
     for (const [node, part] of desired) {
-      if (node.getAttribute?.(PART_ATTR) !== part) {
-        node.setAttribute(PART_ATTR, part);
-        metrics.partWrites += 1;
-      }
+      mark(node, PART_ATTR, part, "partWrites");
       partNodes.add(node);
     }
     refreshComposerBorders(composerNodes);
   };
 
-  const predicateNodes = CSS_PREDICATES.map(() => new Set());
-  const refreshPredicates = () => {
-    if (!CSS_PREDICATES.length) return;
-    const startedAt = now();
-    metrics.predicatePasses += 1;
-    CSS_PREDICATES.forEach(({ selector, attribute, branches, owner }, index) => {
-      // Find the rare landmarks first. Running an unanchored :has() query over
-      // every element repeats subtree searches, even when the landmark is absent.
-      const candidates = new Set();
-      for (const branch of branches) {
-        for (const leaf of document.querySelectorAll(branch.selector)) {
-          if (branch.relation === "sibling" || branch.relation === "adjacent") {
-            for (let ancestor = leaf; ancestor; ancestor = ancestor.parentElement) {
-              for (let sibling = ancestor.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-                candidates.add(sibling);
-              }
-            }
-          } else {
-            for (let ancestor = leaf.parentElement; ancestor; ancestor = ancestor.parentElement) candidates.add(ancestor);
+  const markers = new Map();
+  const mark = (node, name, value, counter) => {
+    if (node.getAttribute(name) === value) {
+      metrics.skippedWrites++;
+      return;
+    }
+    if (value === null) node.removeAttribute(name);
+    else node.setAttribute(name, value);
+    metrics[counter]++;
+    metrics.attributeWrites++;
+  };
+  const evaluatePredicate = (node, rule, eligible) => {
+    let present = false;
+    if (eligible && !node.closest('[contenteditable="true"], .ProseMirror')) {
+      metrics.predicateMatches++;
+      present = node.matches(rule.selector);
+    }
+    const {attribute} = rule;
+    mark(node, attribute, present ? "true" : null, "predicateWrites");
+    let names = markers.get(node);
+    if (present) {
+      if (!names) markers.set(node, names = new Set());
+      names.add(attribute);
+    } else if (names) {
+      names.delete(attribute);
+      if (!names.size) markers.delete(node);
+    }
+  };
+  const refreshPredicates = (shell, local) => {
+    if (!shell && !local.size) return;
+    const started = now();
+    metrics.predicatePasses++;
+    if (shell) {
+      for (const rule of shellPredicates) {
+        const candidates = new Set();
+        for (const node of shellNodes) {
+          if (rule.owner) {
+            if (node.matches(rule.owner)) candidates.add(node);
+          } else if (node.matches(rule.anchor)) {
+            if (rule.children) for (const child of node.children) candidates.add(child);
+            else if (node.parentElement) candidates.add(node.parentElement);
           }
         }
-      }
-      // Native editor contents never own these structural skin surfaces.
-      // Their mutation observer normalizes unexpected attribute writes.
-      const desired = new Set([...candidates].filter((node) =>
-        !node.closest?.('[contenteditable="true"], .ProseMirror') &&
-        (!owner || node.matches(owner)) && node.matches(selector)));
-      const previous = predicateNodes[index];
-      for (const node of previous) {
-        if (!desired.has(node)) {
-          node.removeAttribute(attribute);
-          metrics.predicateWrites += 1;
+        for (const node of rule.previous || []) {
+          if (!candidates.has(node)) evaluatePredicate(node, rule, false);
         }
+        for (const node of candidates) evaluatePredicate(node, rule, true);
+        rule.previous = candidates;
       }
-      for (const node of desired) {
-        if (node.getAttribute(attribute) !== "true") {
-          node.setAttribute(attribute, "true");
-          metrics.predicateWrites += 1;
-        }
+    }
+    for (const node of local) {
+      const connected = node.isConnected;
+      for (const rule of localPredicates) {
+        const eligible = connected && node.matches(rule.owner);
+        if (eligible || markers.get(node)?.has(rule.attribute)) evaluatePredicate(node, rule, eligible);
       }
-      predicateNodes[index] = desired;
-    });
-    metrics.predicateMs += now() - startedAt;
+    }
+    metrics.predicateMs += now() - started;
   };
   const removePredicates = () => {
-    CSS_PREDICATES.forEach(({ attribute }, index) => {
-      // Sets retain detached owners so cleanup also restores removed routes.
-      const nodes = new Set([...predicateNodes[index], ...document.querySelectorAll(`[${attribute}]`)]);
-      for (const node of nodes) node.removeAttribute(attribute);
-      predicateNodes[index].clear();
-    });
+    for (const [node, names] of markers) for (const name of names) node.removeAttribute(name);
+    markers.clear();
   };
-
+  const messages = new Map();
+  const syncMessages = (dirty) => {
+    const next = new Set();
+    for (const node of dirty) {
+      const previous = messages.get(node);
+      if (previous) next.add(previous);
+      messages.delete(node);
+      if (!node.isConnected || !node.matches(messageSelector) ||
+          node.closest('[data-app-shell-active-page="false"]')) continue;
+      const target = node.hasAttribute("data-local-conversation-user-anchor")
+        ? node.querySelector(bubble) || node : node;
+      messages.set(node, target);
+      next.add(target);
+    }
+    for (const target of next) {
+      if (partNodes.has(target)) continue;
+      const anchor = target.closest("[data-local-conversation-user-anchor]");
+      const wanted = messages.get(target) === target || messages.get(anchor) === target;
+      if (wanted || target.getAttribute(PART_ATTR) === "message") {
+        mark(target, PART_ATTR, wanted ? "message" : null, "partWrites");
+      }
+    }
+  };
+  const ownerSelector = localPredicates.map(rule => rule.owner).join(",") || ":not(*)";
+  const dependencySelector = localPredicates.map(rule => rule.dependencies).join(",") || ":not(*)";
+  const relevant = [commands?.selector,landmarks, messageSelector, bubble, ownerSelector, dependencySelector].filter(Boolean).join(",");
+  const tracked = new WeakSet();
+  const localOwners = new WeakSet();
+  const queuedNodes = new Set();
+  const dirtyMessages = new Set();
+  const dirtyOwners = new Set();
+  let shellDirty = false;
+  const addAncestors = node => {
+    for (let parent = node; parent; parent = parent.parentElement) {
+      if (parent.matches(ownerSelector)) dirtyOwners.add(parent);
+      if (parent.matches("[data-local-conversation-user-anchor]")) dirtyMessages.add(parent);
+    }
+  };
+  const indexNode = (node, initial) => {
+    metrics.scannedNodes++;
+    const active = node.isConnected;
+    commands?.sync(node, mark, metrics);
+    const landmark = active && node.matches(landmarks);
+    if (shellNodes.has(node) || landmark) {
+      shellDirty = true;
+      if (landmark) shellNodes.add(node);
+      else shellNodes.delete(node);
+    }
+    if (messages.has(node) || node.matches(messageSelector)) dirtyMessages.add(node);
+    const owner = active && node.matches(ownerSelector);
+    if (localOwners.has(node) || owner) dirtyOwners.add(node);
+    if (owner) localOwners.add(node);
+    else localOwners.delete(node);
+    if (!initial && (tracked.has(node) || node.matches(dependencySelector) || node.matches(bubble))) {
+      addAncestors(node.parentElement);
+    }
+    if (active) tracked.add(node);
+    else tracked.delete(node);
+  };
+  const collectTree = (node, initial = false) => {
+    if (node.nodeType !== 1) return;
+    if (tracked.has(node) || node.matches(relevant)) {
+      if (initial) indexNode(node, true);
+      else queuedNodes.add(node);
+    }
+    if (!node.firstElementChild) return;
+    const descendants = node.querySelectorAll(relevant);
+    for (const child of descendants) {
+      if (initial) indexNode(child, true);
+      else queuedNodes.add(child);
+    }
+  };
+  const syncIndex = () => {
+    if (shellDirty) {
+      ordered = [...shellNodes].filter(node => !node.closest('[data-app-shell-active-page="false"]'))
+        .sort((a,b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+      queries.clear();
+      refreshParts();
+      refreshScope();
+    }
+    syncMessages(dirtyMessages);
+    refreshPredicates(shellDirty, dirtyOwners);
+    dirtyMessages.clear();
+    dirtyOwners.clear();
+    shellDirty = false;
+  };
   const removeParts = () => {
     for (const node of [...composerBorderRestores.keys()]) restoreComposerBorders(node);
     for (const node of partNodes) node.removeAttribute?.(PART_ATTR);
     partNodes.clear();
-    for (const node of document.querySelectorAll(`[${PART_ATTR}]`)) node.removeAttribute?.(PART_ATTR);
+    for (const node of messages.values()) node.removeAttribute(PART_ATTR);
+    messages.clear();
+    shellNodes.clear();
+    ordered = [];
+    queries.clear();
+    dirtyMessages.clear();
+    dirtyOwners.clear();
   };
 
   const scopeMatches = (scope, baseState, overlay) => {
-    const active = new Set([baseState]);
-    if (baseState !== "settings") active.add("all");
-    if (overlay) active.add("overlay");
-    const tokens = String(scope || "all").toLowerCase().match(/[a-z]+/g) || ["all"];
-    return tokens.some((token) => token !== "config" && active.has(token));
+    return scope === baseState || (scope === "all" && baseState !== "settings") ||
+      (scope === "overlay" && overlay);
   };
 
   const detectScope = () => {
@@ -992,19 +1176,81 @@
     if (window[DISABLED_KEY]) return;
     const root = document.documentElement;
     if (!root) return;
-    metrics.ensureCalls += 1;
+    const start = now();
+    metrics.ensureCalls++;
     if (rootPass) applyRootState(root);
-    if (partPass) {
-      refreshParts();
-      refreshPredicates();
-    }
-    if (scopePass) refreshScope();
+    if (partPass) syncIndex();
+    else if (scopePass) refreshScope();
+    const duration = now() - start;
+    metrics.ensureMs += duration;
+    metrics.maxEnsureMs = Math.max(metrics.maxEnsureMs, duration);
+
   };
+
+  let recordUpdate;
+  // @author PubbleUp Only the opt-in profiler requests continuous frames.
+  let profiler;
+  function monitor(enabled = true) {
+    if (!enabled) {
+      profiler?.stop();
+      return;
+    }
+    if (profiler) return profiler;
+    const frames = [], updates = [];
+    const push = (list, value) => {
+      if (list.length === 2048) list.splice(0, 512);
+      list.push(value);
+    };
+    const distribution = list => {
+      const sorted = list.slice().sort((a,b) => a-b);
+      const at = p => sorted[Math.ceil(sorted.length*p)-1] ?? null;
+      return {count:list.length, p50:at(.5), p95:at(.95), p99:at(.99), max:at(1)};
+    };
+    let longTasks = 0, longFrames = 0, longFrameStyleLayoutMs = 0, frame, last;
+    const observers = [];
+    for (const type of ["longtask","long-animation-frame"]) {
+      if (!window.PerformanceObserver?.supportedEntryTypes.includes(type)) continue;
+      const observer = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          if (type === "longtask") longTasks++;
+          else {
+            longFrames++;
+            if (entry.styleAndLayoutStart) longFrameStyleLayoutMs += entry.startTime + entry.duration - entry.styleAndLayoutStart;
+          }
+        }
+      });
+      observer.observe({type});
+      observers.push(observer);
+    }
+    const tick = time => {
+      if (last != null && time > last) push(frames,time-last);
+      last = time;
+      frame = requestAnimationFrame(tick);
+    };
+    const reset = () => { last = null; };
+    document.addEventListener("visibilitychange",reset);
+    frame = requestAnimationFrame(tick);
+    recordUpdate = ms => push(updates,ms);
+    return profiler = {
+      snapshot: () => ({
+        ...metrics, longTasks, longFrames, longFrameStyleLayoutMs,
+        cacheHitRate:metrics.cacheHits / Math.max(1,metrics.cacheHits+metrics.cacheMisses),
+        frameMs:distribution(frames), updateMs:distribution(updates),
+      }),
+      stop() {
+        cancelAnimationFrame(frame);
+        document.removeEventListener("visibilitychange",reset);
+        for (const observer of observers) observer.disconnect();
+        profiler = recordUpdate = undefined;
+      },
+    };
+  }
 
   const cleanup = () => {
     const state = window[STATE_KEY];
     if (state?.installToken !== installToken) return false;
     window[DISABLED_KEY] = true;
+    profiler?.stop();
     const root = document.documentElement;
     for (const name of ROOT_ATTRS) root?.removeAttribute(name);
     for (const attribute of [...(root?.attributes || [])]) {
@@ -1018,14 +1264,20 @@
     }
     removeParts();
     removePredicates();
+    commands?.stop();
     state?.rootObserver?.disconnect();
     state?.partObserver?.disconnect();
     if (bodyReadyHandler && typeof document.removeEventListener === "function") {
       document.removeEventListener("DOMContentLoaded", bodyReadyHandler);
     }
-    if (state?.timer) clearInterval(state.timer);
-    if (state?.scheduler?.timeout) clearTimeout(state.scheduler.timeout);
+    cancelAnimationFrame(scheduler.frame);
+    document.removeEventListener("visibilitychange", visibility);
+    queuedNodes.clear();
+    pendingAttributes.clear();
+    pendingTrees.clear();
+    pendingParents.clear();
     if (analysisTimer) clearTimeout(analysisTimer);
+    cancelAnalysis?.();
     if (state?.mediaHandler && state?.mediaQuery) {
       try { state.mediaQuery.removeEventListener("change", state.mediaHandler); } catch {}
     }
@@ -1047,40 +1299,100 @@
     return true;
   };
 
-  const scheduler = { timeout: null, root: false, scope: false, parts: false };
-  const flushScheduledEnsure = () => {
-    if (scheduler.timeout) clearTimeout(scheduler.timeout);
-    scheduler.timeout = null;
-    const pending = { root: scheduler.root, scope: scheduler.scope, parts: scheduler.parts };
-    scheduler.root = false;
-    scheduler.scope = false;
-    scheduler.parts = false;
-    ensure(pending);
+  const scheduler = { frame: 0, root: false, scope: false };
+  const pendingTrees = new Set();
+  const pendingAttributes = new Set();
+  const pendingParents = new Set();
+  const structuralClass = /main-surface|_MainContentSurface_|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector|composer|prompt|Composer|pointer-events-none|absolute|sticky|no-drag|app-shell-left-panel|app-header-tint|_Header_|thread-scroll-container|_footer_|max-w-|rounded-2xl|text-start|codex-dialog-overlay|end-0|border-s|pe-24|vertical-scroll-fade-mask|min-h-token-button-composer|scrollbar-stable|rounded-full|ProseMirror/;
+  const signature = value => (value || "").split(/\s+/).filter(token => structuralClass.test(token)).sort().join(" ");
+  const flushScheduledEnsure = (immediate) => {
+    scheduler.frame = 0;
+    if (document.hidden || window[STATE_KEY]?.installToken !== installToken) return;
+    const start = now();
+    for (const node of pendingAttributes) {
+      pendingAttributes.delete(node);
+      if (tracked.has(node) || node.matches(relevant)) queuedNodes.add(node);
+      else if (node.querySelector('textarea,[contenteditable="true"],[role="textbox"]')) shellDirty = true;
+      if (now() - start >= 3) break;
+    }
+    for (const node of pendingTrees) {
+      pendingTrees.delete(node);
+      if (!pendingTrees.has(node.parentElement)) collectTree(node);
+      if (now() - start >= 3) break;
+    }
+    // @author PubbleUp Bound JS work on a remounted transcript. The queue stores identities only.
+    let processed = 0;
+    for (const node of queuedNodes) {
+      queuedNodes.delete(node);
+      indexNode(node, false);
+      if (++processed >= 96 || now() - start >= 2) break;
+    }
+    for (const node of pendingParents) addAncestors(node);
+    pendingParents.clear();
+    const parts = shellDirty || dirtyOwners.size || dirtyMessages.size;
+    if (scheduler.root || scheduler.scope || parts) {
+      ensure({root:scheduler.root, scope:scheduler.scope, parts});
+    }
+    scheduler.root = scheduler.scope = false;
+    if (immediate !== true) recordUpdate?.(now() - start);
+    if (pendingAttributes.size || pendingTrees.size || queuedNodes.size) scheduleEnsure();
   };
-  const scheduleEnsure = ({ root = false, scope = false, parts = false } = {}, delay = 64) => {
+  const scheduleEnsure = ({ root = false, scope = false } = {}) => {
     scheduler.root ||= root;
     scheduler.scope ||= scope;
-    scheduler.parts ||= parts;
-    if (scheduler.timeout) return;
-    scheduler.timeout = setTimeout(flushScheduledEnsure, delay);
+    if (!document.hidden && !scheduler.frame) scheduler.frame = requestAnimationFrame(flushScheduledEnsure);
   };
+  const visibility = () => {
+    if (document.hidden) {
+      cancelAnimationFrame(scheduler.frame);
+      scheduler.frame = 0;
+    } else {
+      ensureStyle();
+      scheduleEnsure();
+    }
+  };
+  document.addEventListener("visibilitychange", visibility);
   if (typeof MutationObserver === "function") {
-    rootObserver = new MutationObserver(() => scheduleEnsure({ root: true }));
-    // SPA route changes are observable as DOM mutations even when Chromium's
-    // Navigation API emits no event. Keep verification scope and public parts
-    // derived from the same post-mutation tree.
-    const predicateClass = /main-surface|_MainContentSurface_|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector|composer-surface-chrome|_ComposerLayoutRoot_|^pointer-events-none$|^absolute$/;
-    partObserver = new MutationObserver((records) => {
-      const changed = records.some((record) => {
-        if (record.type !== "attributes") return true;
-        const current = record.target.getAttribute(record.attributeName);
-        if (record.oldValue === current) return false;
-        if (record.attributeName !== "class") return true;
-        const structuralClasses = (value) => String(value || "").split(/\s+/)
-          .filter((token) => predicateClass.test(token)).sort().join(" ");
-        return structuralClasses(record.oldValue) !== structuralClasses(current);
-      });
-      if (changed) scheduleEnsure({ scope: true, parts: true }, 80);
+    rootObserver = new MutationObserver(() => {
+      metrics.observerCalls++;
+      if (resolvedShell() !== document.documentElement.getAttribute(SHELL_ATTR) ||
+          document.documentElement.getAttribute("data-cskin-skin") !== "active") scheduleEnsure({root:true});
+    });
+    partObserver = new MutationObserver(records => {
+      const started = recordUpdate && now();
+      metrics.observerCalls++;
+      for (const record of records) {
+        const target = record.target;
+        if (record.type === "attributes") {
+          const name = record.attributeName;
+          if (name === "aria-label" && target.localName !== "nav") continue;
+          const value = target.getAttribute(name);
+          if (value === record.oldValue || (name === "class" && signature(value) === signature(record.oldValue))) continue;
+          if (["data-app-shell-active-page","contenteditable","aria-modal"].includes(name)) {
+            pendingTrees.add(target);
+            shellDirty = true;
+          } else pendingAttributes.add(target);
+          continue;
+        }
+        let structural = false;
+        for (const list of [record.addedNodes,record.removedNodes]) {
+          for (const node of list) {
+            if (node.nodeType !== 1) continue;
+            structural = true;
+            if (!node.firstElementChild && !tracked.has(node) && !node.matches(relevant)) continue;
+            pendingTrees.add(node);
+            if (list === record.removedNodes) pendingParents.add(target);
+          }
+        }
+        if (!structural) continue;
+        if (target.matches("[data-app-shell-main-content-top-fade]") ||
+            target.closest('[data-testid="image-preview-dismiss-area"]')) shellDirty = true;
+      }
+      if (!document.hidden && (pendingTrees.size || pendingAttributes.size || shellDirty)) {
+        if (!scheduler.frame && pendingTrees.size + pendingAttributes.size <= 8) flushScheduledEnsure(true);
+        else scheduleEnsure();
+      }
+      if (recordUpdate) recordUpdate(now() - started);
     });
   }
 
@@ -1095,7 +1407,7 @@
     ? window.navigation : null;
   const navigationHandler = navigationApi ? () => {
     metrics.navigationEvents += 1;
-    scheduleEnsure({ scope: true, parts: true }, 180);
+    scheduleEnsure({ scope: true });
   } : null;
 
   window[STATE_KEY] = {
@@ -1103,7 +1415,9 @@
     cleanup,
     rootObserver,
     partObserver,
-    timer: null,
+    repair,
+    monitor,
+    update,
     scheduler,
     mediaQuery,
     mediaHandler,
@@ -1126,15 +1440,17 @@
     detectShellAppearance,
   };
   const firstEnsureStartedAt = now();
+  metrics.fullScans++;
+  collectTree(document.documentElement, true);
   ensure({ root: true, parts: true });
-  const initialScope = refreshScope();
+  const initialScope = window[STATE_KEY].scope;
   metrics.firstEnsureMs = Number((now() - firstEnsureStartedAt).toFixed(3));
 
   const observeAttributes = (node) => {
     if (!rootObserver || !node) return;
     rootObserver.observe(node, {
       attributes: true,
-      attributeFilter: ["class", "data-theme", "data-appearance", "data-color-mode"],
+      attributeFilter: ["class", "data-theme", "data-cskin-skin", SHELL_ATTR],
     });
   };
   const observePartTree = (node) => {
@@ -1147,13 +1463,21 @@
         "data-app-shell-active-page", "data-codex-composer-root", "type",
         "data-mention-list-scroll-area",
         "data-composer-placement", "data-composer-home-utility-bar-position",
-        "data-app-action-timeline-scroll",
+        "data-app-action-timeline-scroll", "data-app-shell-header-edge-scroll", "data-sticky",
+        "data-app-shell-main-content-top-fade", "data-composer-footer-responsive", "data-feature",
+        "data-composer-surface-variant", "data-composer-radius-variant", "data-radix-popper-content-wrapper",
+        "data-settings-panel-slug", "name", "contenteditable", "aria-modal", "aria-label",
+        "data-message-author-role", "data-local-conversation-user-anchor", "data-user-message-bubble",
+        "data-markdown-text-style", "data-local-conversation-final-assistant", "data-content-type",
+        "data-response-annotation-conversation", "data-response-annotation-target", "data-composer-rail-item",
+        "data-composer-body", "data-thread-scroll-footer", "data-thread-composer-backdrop",
+        "data-scrub-target", "data-thread-user-message-navigation-rail-list",
+        "data-summary-panel-variant", ...(commands ? ["data-local-conversation-item-target-ids"] : []),
       ],
     });
   };
   observeAttributes(document.documentElement);
   const observeBody = () => {
-    observeAttributes(document.body);
     observePartTree(document.body);
   };
   if (document.body) observeBody();
@@ -1161,35 +1485,74 @@
     bodyReadyHandler = () => {
       if (!window[DISABLED_KEY]) {
         observeBody();
-        scheduleEnsure({ scope: true, parts: true }, 0);
+        pendingTrees.add(document.body);
+        scheduleEnsure({ scope: true });
       }
     };
     document.addEventListener("DOMContentLoaded", bodyReadyHandler, { once: true });
   }
-  const timer = setInterval(() => {
-    metrics.safetyPasses += 1;
-    ensure({ root: true });
-  }, 30000);
-  window[STATE_KEY].timer = timer;
   if (mediaHandler && mediaQuery && typeof mediaQuery.addEventListener === "function") {
     mediaQuery.addEventListener("change", mediaHandler);
   }
   if (navigationHandler && navigationApi) {
     navigationApi.addEventListener("navigate", navigationHandler);
   }
-  const analysisPromise = artAnalysis ? Promise.resolve(null) : analyzeArt();
-  window[STATE_KEY].analysisTimer = analysisTimer;
-  analysisPromise.then((analysis) => {
+  function startAnalysis() {
+    if (artAnalysis) return;
+    const activeUrl = artUrl;
+    const analysisPromise = analyzeArt();
+    window[STATE_KEY].analysisTimer = analysisTimer;
+    analysisPromise.then((analysis) => {
+      const state = window[STATE_KEY];
+      if (activeUrl !== artUrl || !analysis || state?.installToken !== installToken || window[DISABLED_KEY]) return;
+      artAnalysis = analysis;
+      state.analysis = analysis;
+      if (typeof THEME.artKey === "string") {
+        analysisCache.set(THEME.artKey, analysis);
+        while (analysisCache.size > 8) analysisCache.delete(analysisCache.keys().next().value);
+      }
+      ensure({ root: true });
+    }).catch(() => {});
+  }
+  startAnalysis();
+
+  function update(next, source, compiled, signature) {
     const state = window[STATE_KEY];
-    if (!analysis || state?.installToken !== installToken || window[DISABLED_KEY]) return;
-    artAnalysis = analysis;
-    state.analysis = analysis;
-    if (typeof THEME.artKey === "string") {
-      analysisCache.set(THEME.artKey, analysis);
-      while (analysisCache.size > 8) analysisCache.delete(analysisCache.keys().next().value);
+    if (state?.installToken !== installToken || COMPOSER_BORDER_BRIDGES.length ||
+        (signature && signature !== contract)) return false;
+    const mediaChanged = artDataUrl !== source;
+    if (compiled == null && !mediaChanged && JSON.stringify(THEME) === JSON.stringify(next)) {
+      metrics.cacheHits++;
+      return true;
     }
-    ensure({ root: true });
-  }).catch(() => {});
+    if (compiled != null) {
+      metrics.cssCompiles++;
+      if (cssText !== compiled) {
+        cssText = compiled;
+        if (styleSheet) {
+          styleSheet.replaceSync(cssText);
+          ruleCount = styleSheet.cssRules.length;
+        } else styleNode.textContent = cssText;
+        metrics.cssInjections++;
+      }
+    } else metrics.cacheHits++;
+    if (mediaChanged) {
+      const oldUrl = artUrl;
+      artDataUrl = source;
+      artUrl = state.artUrl = makeArtUrl(source);
+      URL.revokeObjectURL(oldUrl);
+      cancelAnalysis?.();
+      artAnalysis = state.analysis = null;
+    }
+    THEME = next;
+    ART = next.art || {};
+    ART_METADATA = state.artMetadata = next.artMetadata || null;
+    state.revision = state.styleRevision = next.revision;
+    state.themeId = next.id || "custom";
+    ensure({root:true});
+    if (mediaChanged) startAnalysis();
+    return true;
+  }
   return {
     installed: true,
     version: VERSION,
