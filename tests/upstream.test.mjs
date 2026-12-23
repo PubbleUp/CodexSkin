@@ -42,6 +42,13 @@ test(
               "__DREAM_SKIN_PAYLOAD_REVISION_JSON__",
               JSON.stringify(String(n)),
             )
+            .replaceAll("__DREAM_SKIN_APPEARANCE_PRESETS_JSON__", () =>
+              JSON.stringify(
+                JSON.parse(
+                  readFileSync(join(dir, "appearance-presets.json"), "utf8"),
+                ),
+              ),
+            )
             .replaceAll("__DREAM_SKIN_CSS_JSON__", () => JSON.stringify(css))
             .replaceAll("__DREAM_SKIN_ART_JSON__", () =>
               JSON.stringify(image("night")),
