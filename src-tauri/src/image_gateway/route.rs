@@ -1,4 +1,5 @@
 use super::*;
+use crate::codex_config::{commit, parse};
 use toml_edit::{DocumentMut, Item, TableLike, value};
 
 const JOURNAL: &str = "image-route.json";
@@ -162,10 +163,7 @@ impl Selection {
     }
 }
 
-fn parse(text: &str) -> Result<DocumentMut> {
-    text.parse()
-        .map_err(|_| anyhow::anyhow!("Codex config.toml 解析失败，请先检查配置"))
-}
+
 
 fn table<'a>(doc: &'a mut DocumentMut, provider: &str) -> Result<&'a mut dyn TableLike> {
     if provider == "openai" {
@@ -193,20 +191,7 @@ fn replace(t: &mut dyn TableLike, key: &str, url: &str) {
     t.insert(key, item);
 }
 
-fn commit(path: &Path, before: &str, doc: DocumentMut) -> Result<()> {
-    let mut text = doc.to_string();
-    if before.contains("\r\n") {
-        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
-    }
-    if text != before {
-        ensure!(
-            fs::read_to_string(path)? == before,
-            "Codex 配置已被其他程序修改，请重试"
-        );
-        settings::atomic_write(path, text.as_bytes())?;
-    }
-    Ok(())
-}
+
 
 impl Route {
     pub fn install(dir: &Path, path: &Path, port: u16, api_login: bool) -> Result<Self> {
@@ -280,9 +265,7 @@ impl Route {
         Ok(route)
     }
 
-    pub fn needs_api_provider(&self) -> bool {
-        self.api_login && self.provider == "openai"
-    }
+
 
     pub fn local_token(&self) -> Option<&str> {
         self.auth.as_ref().map(|auth| auth.token.as_str())

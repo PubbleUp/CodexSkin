@@ -38,7 +38,7 @@ fn running() -> anyhow::Result<Option<Retained<NSRunningApplication>>> {
     apps.retain(|app| !app.isTerminated());
     ensure!(
         apps.len() <= 1,
-        "检测到多个 Codex 实例，请指定要连接的调试端口"
+        "检测到多个 Codex 实例，请只保留一个窗口再试"
     );
     Ok(apps.pop())
 }
@@ -51,7 +51,7 @@ fn port_from_args(args: &str) -> anyhow::Result<Option<u16>> {
             !word.starts_with("--user-data-dir")
                 && !word.starts_with("--type=")
                 && !word.starts_with("--remote-debugging-pipe"),
-            "请手动指定此实例的调试端口"
+            "请从 Codex Skin 重新启动此实例"
         );
         if word.starts_with("--remote-debugging-port") {
             let value = if word == "--remote-debugging-port" {
@@ -59,12 +59,12 @@ fn port_from_args(args: &str) -> anyhow::Result<Option<u16>> {
             } else {
                 word.strip_prefix("--remote-debugging-port=")
             };
-            ensure!(port.is_none(), "发现多个调试端口，请核对启动参数");
+            ensure!(port.is_none(), "发现重复的连接参数，请从 Codex Skin 重新启动");
             port = Some(
                 value
                     .and_then(|s| s.parse::<u16>().ok())
                     .filter(|p| *p >= 1024)
-                    .context("请手动指定此实例的调试端口")?,
+                    .context("请从 Codex Skin 重新启动此实例")?,
             );
         }
     }
@@ -111,10 +111,10 @@ fn inspect(pref: &Prefs) -> anyhow::Result<Option<Instance>> {
 }
 
 fn available(port: u16) -> anyhow::Result<()> {
-    ensure!(port >= 1024, "端口范围 1024–65535");
+    ensure!(port >= 1024, "连接设置无效");
     ensure!(
         std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).is_ok(),
-        "端口 {port} 已被占用或无法访问，请检查端口设置"
+        "本机连接暂不可用，请关闭冲突的应用后重试"
     );
     Ok(())
 }
@@ -201,15 +201,15 @@ impl Watcher {
         };
         if let Some(port) = instance.port {
             self.candidate = None;
-            ensure!(port != pref.port, "正在等待 Codex 的调试端口 {port} 就绪");
+            ensure!(port != pref.port, "正在等待 Codex 就绪");
             let pages = connection::targets(http, port)
                 .await
-                .with_context(|| format!("正在等待 Codex 的调试端口 {port} 就绪"))?;
+                .context("正在等待 Codex 就绪")?;
             return Ok((port, pages));
         }
         available(pref.port)?;
         self.restart_pid = Some(instance.app.processIdentifier());
-        bail!("Codex 已运行，需重启一次以开启本机调试端口 {}", pref.port)
+        bail!("Codex 已运行，需重启一次以建立连接")
     }
 }
 
@@ -236,7 +236,7 @@ async fn launch(exe: &Path, port: u16, http: &reqwest::Client) -> anyhow::Result
         }
     })
     .await
-    .context("启动后尚未找到 Codex 窗口，请打开 Codex 并检查端口设置")
+    .context("启动后尚未找到 Codex 窗口，请重新打开 Codex")
 }
 
 async fn restart(
@@ -354,11 +354,11 @@ pub async fn poll(
 
 async fn connect(http: &reqwest::Client, pref: &Prefs) -> anyhow::Result<()> {
     let port = pref.port;
-    ensure!(port >= 1024, "端口范围 1024–65535");
+    ensure!(port >= 1024, "连接设置无效");
     if let Ok(pages) = connection::targets(http, port).await {
         ensure!(
             pages.iter().any(connection::eligible),
-            "端口 {port} 已开启，请打开 Codex 窗口或检查端口设置"
+            "本机连接已被占用，请检查 Codex 窗口"
         );
         return Ok(());
     }
