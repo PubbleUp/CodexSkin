@@ -213,17 +213,45 @@ impl Watcher {
     }
 }
 
+fn app_bundle(exe: &Path) -> Option<&Path> {
+    let macos = exe.parent()?;
+    let bundle = macos.parent()?.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension()? == "app").then_some(bundle)
+}
+
 async fn launch(exe: &Path, port: u16, http: &reqwest::Client) -> anyhow::Result<()> {
     available(port)?;
     ensure!(running()?.is_none(), "Codex 已重新启动，正在检查连接");
-    let mut child = Command::new(exe)
-        .arg("--remote-debugging-address=127.0.0.1")
-        .arg(format!("--remote-debugging-port={port}"))
-        .spawn()
-        .with_context(|| format!("无法启动 {}", exe.display()))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+    let port_arg = format!("--remote-debugging-port={port}");
+    let args = ["--remote-debugging-address=127.0.0.1", &port_arg];
+    let resolved = exe.canonicalize()?;
+    if let Some(bundle) = app_bundle(exe).or_else(|| app_bundle(&resolved)) {
+        // LaunchServices gives the host its own privacy attribution. Spawning the
+        // bundle executable directly makes macOS ask Skin for the host's access.
+        let output = tokio::process::Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg(bundle)
+            .arg("--args")
+            .args(args)
+            .output()
+            .await
+            .with_context(|| format!("无法启动 {}", bundle.display()))?;
+        ensure!(
+            output.status.success(),
+            "无法启动 {}：{}",
+            bundle.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    } else {
+        // Explicit standalone executables have no application bundle to open.
+        let mut child = Command::new(exe)
+            .args(args)
+            .spawn()
+            .with_context(|| format!("无法启动 {}", exe.display()))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
@@ -473,6 +501,18 @@ mod tests {
             instance.port
         );
         Ok(())
+    }
+
+    #[test]
+    fn launch_uses_the_enclosing_app_only_for_bundle_executables() {
+        let bundle = Path::new("/Applications/My Apps/ChatGPT.app");
+        assert_eq!(
+            app_bundle(&bundle.join("Contents/MacOS/ChatGPT")),
+            Some(bundle)
+        );
+        assert_eq!(app_bundle(Path::new("/usr/local/bin/Codex")), None);
+        assert_eq!(app_bundle(&bundle.join("Contents/Resources/Codex")), None);
+        assert_eq!(app_bundle(Path::new("/tmp/Contents/MacOS/Codex")), None);
     }
 
     #[test]

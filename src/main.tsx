@@ -38,6 +38,7 @@ import {
   ArrowUpRight,
   Check,
   ImagePlus,
+  Globe,
   Eye,
   EyeOff,
   Download,
@@ -2494,6 +2495,7 @@ function App() {
         {page === 7 && (
           <div className="extensions-grid">
             <ImageService isolated={m.isolated} />
+            <SearchService isolated={m.isolated} />
             <ProfileEditor
               status={status}
               initial={p.profile}
@@ -2984,6 +2986,180 @@ function ImageService({ isolated }: { isolated: boolean }) {
   );
 }
 
+type SearchConfig = {
+  provider: "Tavily" | "Exa";
+  mode: "direct" | "nativeFirst";
+  limit: number;
+  enabled: boolean;
+};
+type SearchStatus = SearchConfig & {
+  running: boolean;
+  keys: string[];
+  count: number;
+  last: string | null;
+  error: string;
+};
+type SearchPreview = { ms: number; results: { title: string; url: string }[] };
+
+function SearchService({ isolated }: { isolated: boolean }) {
+  const [saved, setSaved] = use<SearchStatus>();
+  const [draft, setDraft] = use<SearchConfig>();
+  const [key, setKey] = use("");
+  const [visible, reveal] = use(false);
+  const [busy, setBusy] = use("");
+  const [error, setError] = use("");
+  const [notice, setNotice] = use("");
+  const [preview, setPreview] = use<SearchPreview>();
+
+  function load(next: SearchStatus) {
+    setSaved(next);
+    const { provider, mode, limit, enabled } = next;
+    setDraft({ provider, mode, limit, enabled });
+    setKey("");
+    reveal(false);
+  }
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      try {
+        const next = await api<SearchStatus>("search_status");
+        if (active) saved ? setSaved(next) : load(next);
+      } catch (e) {
+        if (active) setError(String(e));
+      }
+    }
+    if (!saved) void refresh();
+    const timer = saved?.enabled && !busy && !isolated
+      ? window.setInterval(refresh, 2500) : undefined;
+    return () => { active = false; window.clearInterval(timer); };
+  }, [!!saved, saved?.enabled, busy, isolated]);
+
+  function change(patch: Partial<SearchConfig>) {
+    if (!draft) return;
+    if (patch.provider && patch.provider !== draft.provider) {
+      setKey("");
+      reveal(false);
+    }
+    setDraft({ ...draft, ...patch });
+    setError("");
+    setNotice("");
+    setPreview(undefined);
+  }
+  async function run(action: string, enabled = !!saved?.enabled) {
+    if (isolated || !saved || !draft || busy) return;
+    setBusy(action);
+    setError("");
+    setNotice("");
+    setPreview(undefined);
+    try {
+      const name = draft.provider;
+      if (action === "search_test" && !(await confirm(
+        "将使用 " + name + " 搜索“Rust programming language”，可能消耗搜索额度。",
+        { title: "测试搜索", okLabel: "搜索", cancelLabel: "取消" },
+      ))) return;
+      if (action === "search_clear" && !(await confirm(
+        "从系统凭据管理器删除 " + name + " 的密钥？" +
+          (name === saved.provider && saved.enabled ? "这会同时关闭联网搜索。" : ""),
+        { title: "清除密钥", okLabel: "清除", cancelLabel: "取消" },
+      ))) return;
+      if (action === "search_save" && enabled && (!saved.running || saved.provider !== name) &&
+        !(await confirm(
+          "Codex Skin 会临时修改 config.toml，让第三方 Responses 对话经过本机 HTTP 网关。搜索时会把模型生成的关键词和搜索限制发送至 " +
+          name + "，可能消耗额度。请保持 Codex Skin 运行，首次启用后重启 Codex。",
+          { title: "启用联网搜索", okLabel: "保存并启用", cancelLabel: "取消" },
+        ))) return;
+      const data = { config: { ...draft, enabled }, key: action === "search_save" || action === "search_test" ? key : "" };
+      if (action === "search_test") {
+        const result = await api<SearchPreview>(action, data);
+        setPreview(result);
+        setNotice(name + " 返回 " + result.results.length + " 条结果，用时 " + result.ms + " ms");
+      } else {
+        const result = await api<SearchStatus>(action, data);
+        load(result);
+        setNotice(saved.enabled !== result.enabled || (!saved.running && result.running)
+          ? "已更新网关，请完全退出并重新启动 Codex。"
+          : action === "search_clear" ? "已清除 " + name + " 密钥" : "搜索配置已保存");
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const hasKey = draft && saved?.keys.includes(draft.provider);
+  const ready = !!(hasKey || key.trim());
+  return (
+    <section className="extension-card image-service" aria-label="联网搜索">
+      <fieldset disabled={isolated || !!busy || !saved}>
+        <div className="ext-heading">
+          <Globe />
+          <h3>联网搜索</h3>
+          <Toggle label="联网搜索" on={!!saved?.enabled}
+            disabled={!saved?.enabled && !ready}
+            set={(on) => run(on ? "search_save" : "search_disable", on)} />
+        </div>
+        <small className="gateway-state" role="status">
+          <span className={saved?.running ? "running" : ""}>
+            {saved?.running ? "运行中 · " + saved.provider : saved?.enabled ? "未连接" : "未启用"}
+          </span>
+          {isolated ? "隔离模式下不可用" : !saved ? "正在读取配置…"
+            : !saved.enabled ? "为第三方 Responses 中转提供联网搜索。"
+            : !saved.running ? "保存配置以重新连接网关。"
+            : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}
+        </small>
+        {(error || saved?.error) && <small role="alert">{error || saved?.error}</small>}
+        {draft && saved && <>
+          <div className="image-fields">
+            <ExtensionChoice id="search-mode" label="搜索模式" value={draft.mode}
+              options={[["direct", "直接替换"], ["nativeFirst", "原生优先"]]}
+              onChange={(mode) => change({ mode: mode as SearchConfig["mode"] })} />
+            <ExtensionChoice id="search-provider" label="搜索服务" value={draft.provider}
+              options={[["Tavily", "Tavily"], ["Exa", "Exa"]]}
+              onChange={(provider) => change({ provider: provider as SearchConfig["provider"] })} />
+            <div className="field-wide">
+              <label htmlFor="search-key">{draft.provider} API Key</label>
+              <div className="ext-input image-secret">
+                <KeyRound aria-hidden="true" />
+                <input id="search-key" type={visible ? "text" : "password"} value={key}
+                  autoComplete="off" spellCheck={false}
+                  placeholder={hasKey ? "已保存，留空保留" : "输入搜索服务密钥"}
+                  onChange={(e) => { setKey(e.target.value); change({}); }} />
+                <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
+                  {visible ? <EyeOff /> : <Eye />}
+                </button>
+                {hasKey && <button className="remove-key" title="清除已保存的密钥" onClick={() => run("search_clear")}><Trash2 /></button>}
+              </div>
+            </div>
+            <div className="field-wide">
+              <ExtensionChoice id="search-limit" label="搜索结果数量" value={String(draft.limit)}
+                options={Array.from({ length: 10 }, (_, i) => [String(i + 1), (i + 1) + " 条"])}
+                onChange={(limit) => change({ limit: Number(limit) })} />
+            </div>
+          </div>
+          <small>{draft.mode === "direct"
+            ? "模型请求联网时直接使用 " + draft.provider + "。需要中转支持函数调用。"
+            : "仅在原生搜索明确不可用且尚未输出时切换。遇到空结果或输出中断，请改用直接替换。"}
+            启停后请重启 Codex。</small>
+          {preview && !!preview.results.length && <ol className="search-preview">
+            {preview.results.map(({ title, url }, i) => <li key={i}>
+              <strong>{title || url}</strong><small>{url}</small>
+            </li>)}
+          </ol>}
+          {notice && <small role="status">{notice}</small>}
+          <div className="ext-footer">
+            <button disabled={!ready} onClick={() => run("search_test")}>
+              <Globe />{busy === "search_test" ? "搜索中…" : "测试搜索"}
+            </button>
+            <button className="primary" disabled={!ready} onClick={() => run("search_save")}>
+              <Check />{busy === "search_save" ? "保存中…" : saved.enabled && !saved.running ? "保存并重新连接" : "保存配置"}
+            </button>
+          </div>
+        </>}
+      </fieldset>
+    </section>
+  );
+}
+
 function ChatLayoutEditor({
   width,
   enabled,
@@ -3082,7 +3258,7 @@ function ChatLayoutEditor({
       <small>范围 320–7680 px，回车或移开焦点后自动保存。</small>
       <div className="ext-note">
         <Info />
-        <small>可独立于皮肤使用。开启后，宽度设置优先于 Codex++。</small>
+        <small>可独立于皮肤使用。开启后，优先使用这里设置的宽度。</small>
       </div>
     </section>
   );
@@ -3243,11 +3419,11 @@ function ProfileEditor({
       </div>
       <div className="profile-sync">
         <div>
-          <strong>同步到 Codex++</strong>
-          <small>同步以上资料和头像。关闭同步或退出时恢复原资料。</small>
+          <strong>同步到虚拟账号</strong>
+          <small>将资料和头像写入本机的虚拟账号配置。关闭同步或退出时恢复原资料。</small>
         </div>
         <Toggle
-          label="同步到 Codex++"
+          label="同步到虚拟账号"
           on={!!draft.sync_plus}
           set={(sync_plus) => change({ sync_plus })}
         />

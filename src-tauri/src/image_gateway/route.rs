@@ -112,6 +112,12 @@ pub(super) struct Route {
     created_features: bool,
     added_feature: bool,
     #[serde(default)]
+    search: bool,
+    #[serde(default)]
+    search_only: bool,
+    #[serde(default)]
+    restore_ws: bool,
+    #[serde(default)]
     auth: Option<LocalAuth>,
     #[serde(default)]
     selection: Option<Selection>,
@@ -190,8 +196,6 @@ impl Selection {
     }
 }
 
-
-
 fn table<'a>(doc: &'a mut DocumentMut, provider: &str) -> Result<&'a mut dyn TableLike> {
     if provider == "openai" {
         return Ok(doc.as_table_mut());
@@ -218,8 +222,6 @@ fn replace(t: &mut dyn TableLike, key: &str, url: &str) {
     t.insert(key, item);
 }
 
-
-
 impl Route {
     pub fn forget(dir: &Path) -> Result<()> {
         let file = dir.join(RESUME);
@@ -231,11 +233,22 @@ impl Route {
 
     #[cfg(test)]
     pub fn install(dir: &Path, path: &Path, port: u16, api_login: bool) -> Result<Self> {
-        Self::prepare(dir, path, api_login, |_| Ok((port, ()))) .map(|(route, _)| route)
+        Self::prepare(dir, path, api_login, true, false, |_| Ok((port, ()))).map(|(route, _)| route)
     }
 
+    #[cfg(test)]
     pub fn bind(dir: &Path, path: &Path, api_login: bool) -> Result<(Self, TcpListener)> {
-        Self::prepare(dir, path, api_login, |preferred| {
+        Self::bind_services(dir, path, api_login, true, false)
+    }
+
+    pub fn bind_services(
+        dir: &Path,
+        path: &Path,
+        api_login: bool,
+        images: bool,
+        search: bool,
+    ) -> Result<(Self, TcpListener)> {
+        Self::prepare(dir, path, api_login, images, search, |preferred| {
             let listener = TcpListener::bind(("127.0.0.1", preferred))
                 .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))?;
             listener.set_nonblocking(true)?;
@@ -247,6 +260,8 @@ impl Route {
         dir: &Path,
         path: &Path,
         api_login: bool,
+        images: bool,
+        search: bool,
         bind: impl FnOnce(u16) -> Result<(u16, T)>,
     ) -> Result<(Self, T)> {
         let path = path
@@ -262,7 +277,7 @@ impl Route {
         let provider = active(&doc).to_owned();
         let feature = doc.get("features").and_then(|t| t.get("image_generation"));
         ensure!(
-            feature.is_none_or(|v| v.as_bool() == Some(true)),
+            !images || feature.is_none_or(|v| v.as_bool() == Some(true)),
             "Codex 已禁用原生生图，请先启用 features.image_generation"
         );
         let mut route = Self {
@@ -271,7 +286,10 @@ impl Route {
             original: None,
             local: String::new(),
             created_features: !doc.contains_key("features"),
-            added_feature: feature.is_none(),
+            added_feature: images && feature.is_none(),
+            search,
+            search_only: !images,
+            restore_ws: false,
             auth: None,
             selection,
             api_login,
@@ -286,6 +304,18 @@ impl Route {
                 .insert("image_generation", value(true));
         }
         let t = table(&mut doc, &route.provider)?;
+        if search {
+            ensure!(
+                route.provider != "openai"
+                    && t.get("wire_api")
+                        .is_none_or(|v| v.as_str() == Some("responses")),
+                "联网搜索仅支持自定义 Responses 供应商，请先在 Codex 中选择"
+            );
+            if t.get("supports_websockets").and_then(Item::as_bool) == Some(true) {
+                set_ws(t, false);
+                route.restore_ws = true;
+            }
+        }
         let key = url_key(&route.provider);
         if let Some(item) = t.get(key) {
             let original = item.as_str().context("供应商地址无效")?;
@@ -305,17 +335,25 @@ impl Route {
         if route.provider != "openai" {
             route.auth = LocalAuth::install(t)?;
         }
-        let scope = format!("{:x}", Sha256::digest(serde_json::to_vec(&(
-            &route.path, &route.provider, &route.original, api_login,
-        ))?));
+        let scope = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(
+                &route.path,
+                &route.provider,
+                &route.original,
+                api_login,
+            ))?)
+        );
         let saved = Endpoint::read(dir, &scope, route.auth.is_some());
         let (port, listener) = bind(saved.as_ref().map_or(0, |s| s.port))?;
-        let endpoint = saved.filter(|s| s.port == port).unwrap_or_else(|| Endpoint {
-            scope,
-            port,
-            path_id: uuid::Uuid::new_v4().to_string(),
-            actor: route.local_token().map(str::to_owned),
-        });
+        let endpoint = saved
+            .filter(|s| s.port == port)
+            .unwrap_or_else(|| Endpoint {
+                scope,
+                port,
+                path_id: uuid::Uuid::new_v4().to_string(),
+                actor: route.local_token().map(str::to_owned),
+            });
         if let (Some(auth), Some(token)) = (&mut route.auth, &endpoint.actor) {
             auth.token.clone_from(token);
             t.get_mut("http_headers")
@@ -336,8 +374,6 @@ impl Route {
         Ok((route, listener))
     }
 
-
-
     pub fn local_token(&self) -> Option<&str> {
         self.auth.as_ref().map(|auth| auth.token.as_str())
     }
@@ -348,13 +384,19 @@ impl Route {
             .and_then(|s| parse(&s).ok())
             .is_some_and(|mut doc| {
                 active(&doc) == self.provider
-                    && doc
-                        .get("features")
-                        .and_then(|f| f.get("image_generation"))
-                        .and_then(Item::as_bool)
-                        == Some(true)
+                    && (self.search_only
+                        || doc
+                            .get("features")
+                            .and_then(|f| f.get("image_generation"))
+                            .and_then(Item::as_bool)
+                            == Some(true))
                     && table(&mut doc, &self.provider).is_ok_and(|t| {
                         t.get(url_key(&self.provider)).and_then(Item::as_str) == Some(&self.local)
+                            && (!self.search
+                                || (t.get("supports_websockets").and_then(Item::as_bool)
+                                    != Some(true)
+                                    && t.get("wire_api")
+                                        .is_none_or(|v| v.as_str() == Some("responses"))))
                             && self.auth.as_ref().is_none_or(|auth| {
                                 auth.matches(t)
                                     && t.get("requires_openai_auth").and_then(Item::as_bool)
@@ -377,6 +419,11 @@ impl Route {
         let before = fs::read_to_string(&route.path)?;
         let mut doc = parse(&before)?;
         if let Ok(t) = table(&mut doc, &route.provider) {
+            if route.restore_ws
+                && t.get("supports_websockets").and_then(Item::as_bool) == Some(false)
+            {
+                set_ws(t, true);
+            }
             if let Some(auth) = &route.auth {
                 auth.restore(t);
             }
@@ -411,6 +458,17 @@ impl Route {
         commit(&route.path, &before, doc)?;
         fs::remove_file(journal)?;
         Ok(())
+    }
+}
+
+fn set_ws(t: &mut dyn TableLike, enabled: bool) {
+    if let Some(item) = t
+        .get_mut("supports_websockets")
+        .and_then(Item::as_value_mut)
+    {
+        let decor = item.decor().clone();
+        *item = toml_edit::Value::from(enabled);
+        *item.decor_mut() = decor;
     }
 }
 
