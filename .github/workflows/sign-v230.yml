@@ -1,0 +1,82 @@
+name: Codex Skin v2.3.0 verified signing
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main' && github.repository == 'PubbleUp/CodexSkin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RUN_ID: '51235430438'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 316468dfc49d88da9ad5abab72f21456d2693076
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Check native build, release tag and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          sha=$(git rev-parse "refs/tags/$tag^{commit}")
+          test "$tag" = v2.3.0
+          test "$sha" = 316468dfc49d88da9ad5abab72f21456d2693076
+          test "$(git rev-parse HEAD)" = "$sha"
+          git merge-base --is-ancestor "$sha" origin/main
+          git diff --exit-code "$sha" origin/main -- .github/workflows/native.yml scripts/sign-update.mjs package.json package-lock.json src-tauri/tauri.conf.json
+          git diff --exit-code "$sha" HEAD -- .github/workflows/native.yml package.json package-lock.json src-tauri/tauri.conf.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" --arg tag "$tag" '
+              .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+              .id == 51235430438 and .run_attempt == 3 and .actor.login == "PubbleUp" and
+              .path == ".github/workflows/native.yml" and .conclusion == "success" and
+              .head_sha == $sha and .head_branch == $tag'
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RUN_ID }}
+          pattern: CodexSkin-*
+          merge-multiple: true
+          path: dist-release
+      - name: Verify the five approved files before signing
+        working-directory: dist-release
+        run: |
+          set -euo pipefail
+          test "$(find . -mindepth 1 | wc -l)" -eq 5
+          test "$(find . -type f | wc -l)" -eq 5
+          sha256sum --strict --check <<'DIGESTS'
+          37ee3bc22215d37f4e6d8f8500414b2fa1b006229d0344438e7e7722ce2970f1  CodexSkin-2.3.0-macos-arm64.app.tar.gz
+          7a260545ebbac1c6385647a4308668e44ec9a0e0253820a32793051936ea712f  CodexSkin-2.3.0-macos-arm64.dmg
+          b73ee176d226457dcc698eafba8a0e1ee02ad3bad2c10da7390d1eb286b3809e  CodexSkin-2.3.0-macos-x64.app.tar.gz
+          38ca62be0e066bf0e1cd796be38d4e7bc280dc07277258ed5f6c26fd35a2a465  CodexSkin-2.3.0-macos-x64.dmg
+          a6ca2de372351c49326bdd3d2b3c71fc5a50b4efa9c2f879ec610e3b7ce16e5e  CodexSkin-2.3.0-windows-x64-setup.exe
+          DIGESTS
+      - name: Sign updates and verify with bundled public key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/sign-update.mjs "dist-release/CodexSkin-$VERSION-windows-x64-setup.exe"
+      - name: Check release hashes
+        working-directory: dist-release
+        run: sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: CodexSkin-${{ env.VERSION }}-signed
+          if-no-files-found: error
+          path: |
+            dist-release/latest.json
+            dist-release/SHA256SUMS.txt
