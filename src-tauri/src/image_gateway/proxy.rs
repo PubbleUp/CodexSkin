@@ -10,11 +10,13 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Client;
 
 const LIMIT: usize = 64 * 1024 * 1024;
-type Target = Arc<Mutex<Option<Arc<Service>>>>;
+type Target = Arc<Mutex<Services>>;
 
 #[derive(Default)]
 pub(super) struct Activity {
     pub chat: bool,
+    pub searches: u64,
+    pub search_status: String,
     pub count: u64,
     pub last: String,
 }
@@ -248,11 +250,13 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
             if !authorized {
                 return StatusCode::UNAUTHORIZED.into_response();
             }
-            let service = target.lock().unwrap().clone();
-            let Some(service) = service else {
+            let services = target.lock().unwrap().clone();
+            if services.image.is_none() && services.search.is_none() {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             };
-            let result = if matches!(path.as_str(), "images/generations" | "images/edits") {
+            let result = if let Some(service) = &services.image
+                && matches!(path.as_str(), "images/generations" | "images/edits")
+            {
                 if req.method() != Method::POST {
                     return StatusCode::METHOD_NOT_ALLOWED.into_response();
                 }
@@ -267,7 +271,7 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
                     status.last = format!("正在{kind}");
                     status.count
                 };
-                let result = generate(&http, &service, &path, req).await;
+                let result = generate(&http, service, &path, req).await;
                 let mut status = monitor.lock().unwrap();
                 if status.count == seq {
                     status.last = match &result {
@@ -280,12 +284,21 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
                 if path.trim_end_matches('/') == "responses" {
                     monitor.lock().unwrap().chat = true;
                 }
-                let upstream = original.as_deref().unwrap_or(if service.config.api_login {
-                    "https://api.openai.com/v1"
+                let upstream = original.as_deref().unwrap_or(
+                    if services.image.as_ref().is_some_and(|s| s.config.api_login) {
+                        "https://api.openai.com/v1"
+                    } else {
+                        "https://chatgpt.com/backend-api/codex"
+                    },
+                );
+                if path.trim_end_matches('/') == "responses"
+                    && req.method() == Method::POST
+                    && let Some(search) = services.search
+                {
+                    responses::handle(http, upstream, &path, req, search, monitor).await
                 } else {
-                    "https://chatgpt.com/backend-api/codex"
-                });
-                forward(&http, upstream, &path, req).await
+                    forward(&http, upstream, &path, req).await
+                }
             };
             result.unwrap_or_else(|e| {
                 (
@@ -309,7 +322,7 @@ async fn generate(http: &Client, service: &Service, path: &str, req: Request) ->
     Ok(Json(images(http, service, path, payload).await?).into_response())
 }
 
-fn strip(headers: &mut HeaderMap, upgrade: bool) {
+pub(super) fn strip(headers: &mut HeaderMap, upgrade: bool) {
     for k in [
         "host",
         "transfer-encoding",
@@ -328,7 +341,12 @@ fn strip(headers: &mut HeaderMap, upgrade: bool) {
 }
 
 // Preserve SSE and WebSocket streaming for the original chat provider.
-async fn forward(http: &Client, upstream: &str, path: &str, mut req: Request) -> Result<Response> {
+pub(super) async fn forward(
+    http: &Client,
+    upstream: &str,
+    path: &str,
+    mut req: Request,
+) -> Result<Response> {
     let mut url = format!("{}/{path}", upstream.trim_end_matches('/'));
     if let Some(query) = req.uri().query() {
         url.push('?');

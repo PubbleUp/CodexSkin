@@ -27,7 +27,7 @@ pub(crate) async fn targets(http: &reqwest::Client, port: u16) -> anyhow::Result
         .json()
         .await?)
 }
-async fn eval(endpoint: &str, script: &str) -> anyhow::Result<Value> {
+pub(crate) async fn eval(endpoint: &str, script: &str) -> anyhow::Result<Value> {
     let (mut socket, _) = connect_async(endpoint).await?;
     socket.send(Message::Text(json!({"id":1,"method":"Runtime.evaluate","params":{"expression":script,"returnByValue":true,"silent":true}}).to_string().into())).await?;
     while let Some(frame) = socket.next().await {
@@ -129,7 +129,8 @@ impl Monitor {
         // Sidebar button suppression stays active independently of all feature toggles.
         let binding = pref.session_delete.then_some(&pref.session_delete_shortcut);
         let session_delete = format!(
-            "({})(undefined,{},{},{})",
+            "{}({})(undefined,{},{},{})",
+            if pref.session_log { "" } else { "window.__cskinSessionLog?.stop();" },
             include_str!("../../runtime/session-delete.js"),
             json!(&state.instance),
             json!(binding),
@@ -191,7 +192,7 @@ impl Monitor {
                 if self.touched || manual {
                     let _ = timeout(
                         Duration::from_secs(2),
-                        eval(&endpoint, "window.__cskinSessionDelete?.stop();window.__cskinProfile?.stop();window.__cskinChat?.stop();window.__skinLease?.stop()"),
+                        eval(&endpoint, "window.__cskinSessionLog?.stop();window.__cskinSessionDelete?.stop();window.__cskinProfile?.stop();window.__cskinChat?.stop();window.__skinLease?.stop()"),
                     )
                     .await;
                 }
@@ -202,6 +203,12 @@ impl Monitor {
             }
             self.seen.insert(key.to_owned());
             self.touched = true;
+            if pref.session_log && !matches!(
+                timeout(Duration::from_secs(3), session_log::sync(&endpoint, &pref, &state.instance, state.isolated)).await,
+                Ok(Ok(()))
+            ) {
+                error = "无法加载会话日志".into();
+            }
             if let Ok(Ok(status)) = timeout(Duration::from_secs(2), eval(&endpoint, &session_delete)).await
                 && status["ready"] == true
             {

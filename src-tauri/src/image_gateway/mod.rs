@@ -1,5 +1,7 @@
 mod proxy;
+mod responses;
 mod route;
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -117,10 +119,25 @@ impl Config {
     }
 }
 
+#[derive(Clone, Default)]
+struct Services {
+    image: Option<Arc<Service>>,
+    search: Option<Arc<search::Search>>,
+}
+impl Services {
+    fn flags(&self) -> (bool, bool, bool) {
+        (
+            self.image.as_ref().is_some_and(|s| s.config.api_login),
+            self.image.is_some(),
+            self.search.is_some(),
+        )
+    }
+}
+
 struct Running {
     route: Route,
     monitor: proxy::Monitor,
-    target: Arc<Mutex<Option<Arc<Service>>>>,
+    target: Arc<Mutex<Services>>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
@@ -128,36 +145,53 @@ struct Running {
 pub struct Gateway {
     running: Option<Running>,
     error: String,
+    search_error: String,
 }
-
-
 
 impl Gateway {
     fn stop(&mut self, dir: &Path) -> Result<()> {
         Route::recover(dir, &config_path()?)?;
         if let Some(running) = self.running.take() {
-            *running.target.lock().unwrap() = None;
+            *running.target.lock().unwrap() = Services::default();
             running.task.abort();
         }
         Ok(())
     }
 
-    fn start(&mut self, dir: &Path, service: Service) -> Result<()> {
-        if let Some(running) = &self.running
-            && running.route.matches()
-            && running.route.api_login == service.config.api_login
+    fn services(&self) -> Services {
+        self.running
+            .as_ref()
+            .map(|r| r.target.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    fn update(&mut self, dir: &Path, next: Services) -> Result<()> {
+        let previous = self.services();
+        if previous.flags() == next.flags()
+            && let Some(r) = &self.running
+            && r.route.matches()
         {
-            *running.target.lock().unwrap() = Some(Arc::new(service));
+            *r.target.lock().unwrap() = next;
             return Ok(());
         }
-        // A manual reconnect follows the currently selected provider, including external edits.
         self.stop(dir)?;
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-        listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
+        if let Err(e) = self.bind(dir, next) {
+            if let Err(rollback) = self.bind(dir, previous) {
+                anyhow::bail!("{e}；恢复原网关失败，{rollback}");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn bind(&mut self, dir: &Path, next: Services) -> Result<()> {
+        let (api, images, search) = next.flags();
+        if !images && !search {
+            return Route::forget(dir);
+        }
         let http = proxy::client()?;
-        let route = Route::install(dir, &config_path()?, port, service.config.api_login)?;
-        let target = Arc::new(Mutex::new(Some(Arc::new(service))));
+        let (route, listener) = Route::bind_services(dir, &config_path()?, api, images, search)?;
+        let target = Arc::new(Mutex::new(next));
         let monitor = proxy::Monitor::default();
         let router = proxy::router(&route, http, target.clone(), monitor.clone());
         let task = tauri::async_runtime::spawn(async move {
@@ -175,7 +209,8 @@ impl Gateway {
     }
 
     fn status(&self, cfg: &Config) -> Value {
-        let running = self.running.as_ref().is_some_and(|r| r.route.matches());
+        let running = self.services().image.is_some()
+            && self.running.as_ref().is_some_and(|r| r.route.matches());
         let activity = self.running.as_ref().map(|r| r.monitor.lock().unwrap());
         let error = if cfg.enabled && !running && self.error.is_empty() {
             "Codex 供应商或生图配置已变化，请重新连接并重启 Codex。"
@@ -198,14 +233,49 @@ pub fn init(app: &tauri::AppHandle) {
         let dir = &state.dir;
         let result = (|| -> Result<()> {
             gateway.stop(dir)?;
-            let cfg = Config::load(dir)?;
-            if cfg.enabled {
-                gateway.start(dir, cfg.service("")?)?;
+            let mut active = Services::default();
+            match Config::load(dir).and_then(|cfg| cfg.enabled.then(|| cfg.service("")).transpose())
+            {
+                Ok(value) => active.image = value.map(Arc::new),
+                Err(e) => gateway.error = e.to_string(),
+            }
+            match search::Settings::load(dir)
+                .and_then(|cfg| cfg.enabled.then(|| cfg.service("")).transpose())
+            {
+                Ok(value) => active.search = value.map(Arc::new),
+                Err(e) => gateway.search_error = e.to_string(),
+            }
+            if let Err(e) = gateway.bind(dir, active.clone()) {
+                if active.image.is_none() || active.search.is_none() {
+                    return Err(e);
+                }
+                if gateway
+                    .bind(
+                        dir,
+                        Services {
+                            image: active.image,
+                            ..Default::default()
+                        },
+                    )
+                    .is_ok()
+                {
+                    gateway.search_error = e.to_string();
+                } else {
+                    gateway.bind(
+                        dir,
+                        Services {
+                            search: active.search,
+                            ..Default::default()
+                        },
+                    )?;
+                    gateway.error = e.to_string();
+                }
             }
             Ok(())
         })();
         if let Err(e) = result {
             gateway.error = e.to_string();
+            gateway.search_error = e.to_string();
         }
     }
     app.manage(Mutex::new(gateway));
@@ -223,6 +293,9 @@ pub fn shutdown(app: &tauri::AppHandle) {
 pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value) -> Result<Value> {
     let dir = &state.dir;
     let gateway = app.state::<Mutex<Gateway>>();
+    if op.starts_with("search_") {
+        return search::action(state, &gateway, op, data).await;
+    }
     let _lock = state.mutate.lock().await;
     let old = Config::load(dir)?;
     if op == "image_status" {
@@ -275,10 +348,9 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
             None
         };
         settings::atomic_write(&dir.join(PREFS), &serde_json::to_vec(&cfg)?)?;
-        let changed = match service {
-            Some(s) => gateway.start(dir, s),
-            None => gateway.stop(dir),
-        };
+        let mut next = gateway.services();
+        next.image = service.map(Arc::new);
+        let changed = gateway.update(dir, next);
         if let Err(e) = changed {
             settings::atomic_write(&dir.join(PREFS), &serde_json::to_vec(&old)?)?;
             return Err(e);

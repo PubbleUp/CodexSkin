@@ -213,17 +213,45 @@ impl Watcher {
     }
 }
 
+fn app_bundle(exe: &Path) -> Option<&Path> {
+    let macos = exe.parent()?;
+    let bundle = macos.parent()?.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension()? == "app").then_some(bundle)
+}
+
 async fn launch(exe: &Path, port: u16, http: &reqwest::Client) -> anyhow::Result<()> {
     available(port)?;
     ensure!(running()?.is_none(), "Codex 已重新启动，正在检查连接");
-    let mut child = Command::new(exe)
-        .arg("--remote-debugging-address=127.0.0.1")
-        .arg(format!("--remote-debugging-port={port}"))
-        .spawn()
-        .with_context(|| format!("无法启动 {}", exe.display()))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+    let port_arg = format!("--remote-debugging-port={port}");
+    let args = ["--remote-debugging-address=127.0.0.1", &port_arg];
+    let resolved = exe.canonicalize()?;
+    if let Some(bundle) = app_bundle(exe).or_else(|| app_bundle(&resolved)) {
+        // LaunchServices gives the host its own privacy attribution. Spawning the
+        // bundle executable directly makes macOS ask Skin for the host's access.
+        let output = tokio::process::Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg(bundle)
+            .arg("--args")
+            .args(args)
+            .output()
+            .await
+            .with_context(|| format!("无法启动 {}", bundle.display()))?;
+        ensure!(
+            output.status.success(),
+            "无法启动 {}：{}",
+            bundle.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    } else {
+        // Explicit standalone executables have no application bundle to open.
+        let mut child = Command::new(exe)
+            .args(args)
+            .spawn()
+            .with_context(|| format!("无法启动 {}", exe.display()))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             tokio::time::sleep(Duration::from_millis(400)).await;
@@ -239,25 +267,57 @@ async fn launch(exe: &Path, port: u16, http: &reqwest::Client) -> anyhow::Result
     .context("启动后尚未找到 Codex 窗口，请重新打开 Codex")
 }
 
+pub async fn tray_target(_: &Prefs) -> anyhow::Result<Option<String>> {
+    Ok(running()?.map(|app| app.processIdentifier().to_string()))
+}
+
+pub async fn tray_launch(
+    state: &Store,
+    pref: &Prefs,
+    target: Option<&str>,
+    host: &mut Watcher,
+) -> anyhow::Result<()> {
+    match target {
+        Some(pid) => restart(state, pref, pid.parse()?, Restart::Tray, host).await,
+        None => {
+            ensure!(running()?.is_none(), "Codex 已启动，请重新确认");
+            connect(&state.http, pref).await
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum Restart {
+    Automatic,
+    Takeover,
+    Tray,
+}
+
 async fn restart(
     state: &Store,
     pref: &Prefs,
     pid: i32,
-    automatic: bool,
+    mode: Restart,
     host: &mut Watcher,
 ) -> anyhow::Result<()> {
     let instance = inspect(pref)?.context("Codex 已退出")?;
     ensure!(
-        instance.app.processIdentifier() == pid && instance.port.is_none(),
+        instance.app.processIdentifier() == pid
+            && (instance.port.is_none() || mode == Restart::Tray),
         "Codex 实例已变化，请重试"
     );
+    let automatic = mode == Restart::Automatic;
     if automatic {
         ensure!(
             !active().context("无法判断会话活动，请手动接管")?,
             "近期有会话活动，等待空闲后自动重启"
         );
     }
-    available(pref.port)?;
+    // The instance being restarted may still hold its own connection port.
+    // launch() checks it again after the application has exited.
+    if instance.port != Some(pref.port) {
+        available(pref.port)?;
+    }
     {
         let current = state.prefs.lock().unwrap();
         ensure!(
@@ -303,7 +363,7 @@ pub async fn start(
             monitor.host.restart_pid == Some(pid),
             "Codex 实例已变化，请重新检查连接"
         );
-        restart(state, &pref, pid, false, &mut monitor.host).await?;
+        restart(state, &pref, pid, Restart::Takeover, &mut monitor.host).await?;
     } else if monitor.host.restart_pid.is_some() {
         // A pending or declined manual confirmation must not race the background restart.
         monitor.host.manual_pid = monitor.host.restart_pid;
@@ -339,7 +399,7 @@ pub async fn poll(
             report["error"] = json!(message);
             return report;
         }
-        restart(state, &pref, pid, true, host).await
+        restart(state, &pref, pid, Restart::Automatic, host).await
     } else if startup && pref.launch_host {
         connect(&state.http, &pref).await
     } else {
@@ -444,6 +504,18 @@ mod tests {
     }
 
     #[test]
+    fn launch_uses_the_enclosing_app_only_for_bundle_executables() {
+        let bundle = Path::new("/Applications/My Apps/ChatGPT.app");
+        assert_eq!(
+            app_bundle(&bundle.join("Contents/MacOS/ChatGPT")),
+            Some(bundle)
+        );
+        assert_eq!(app_bundle(Path::new("/usr/local/bin/Codex")), None);
+        assert_eq!(app_bundle(&bundle.join("Contents/Resources/Codex")), None);
+        assert_eq!(app_bundle(Path::new("/tmp/Contents/MacOS/Codex")), None);
+    }
+
+    #[test]
     fn discovers_chatgpt_and_respects_explicit_selection() -> anyhow::Result<()> {
         let apps = tempfile::tempdir()?;
         let install = |name: &str| -> anyhow::Result<PathBuf> {
@@ -480,9 +552,9 @@ mod tests {
             ),
             (
                 r#"[{"type":"page","url":"app://-/index.html?initialRoute=/avatar-overlay"}]"#,
-                Some("打开 Codex 窗口"),
+                Some("检查 Codex 窗口"),
             ),
-            ("not json", Some("已被占用")),
+            ("not json", Some("本机连接暂不可用")),
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             let pref = Prefs {

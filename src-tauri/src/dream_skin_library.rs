@@ -188,7 +188,7 @@ pub fn save_validated_dream_skin_package(
 ) -> anyhow::Result<DreamSkinThemeSummary> {
     crate::check_image(&package.image_bytes)?;
     let config: DreamSkinThemeConfig = serde_json::from_value(package.theme.clone())
-        .context("主题包 theme.json 与 Codex++ 主题配置不兼容")?;
+        .context("主题包中的 theme.json 与当前主题配置不兼容")?;
     let draft = DreamSkinThemeDraft {
         config: config.clone(),
         image_path: String::new(),

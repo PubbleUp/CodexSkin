@@ -51,6 +51,7 @@ async fn catalogs() {
 
 mod codex_config;
 mod connection;
+mod session_log;
 #[cfg(windows)]
 mod windows_host;
 mod image_gateway;
@@ -79,6 +80,8 @@ struct Prefs {
     profile: LocalProfile,
     enabled: bool,
     session_delete: bool,
+    session_log: bool,
+    session_log_style: session_log::Style,
     session_delete_shortcut: String,
     chat_center: bool,
     chat_width: u16,
@@ -111,6 +114,8 @@ impl Default for Prefs {
         Self {
             enabled: false,
             session_delete: false,
+            session_log: false,
+            session_log_style: session_log::Style::Formal,
             session_delete_shortcut: "Delete".into(),
             profile: LocalProfile::default(),
             chat_center: false,
@@ -265,7 +270,7 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     let base = themes
         .parent()
         .and_then(|p| p.parent())
-        .context("请选择 Codex++ 的 dream-skin/themes")?;
+        .context("请选择 dream-skin/themes 目录")?;
     ensure!(
         themes.canonicalize()? != dir.join("dream-skin/themes").canonicalize()?,
         "不能导入自身主题库"
@@ -397,6 +402,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
+        "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
             return image_gateway::action(app, state, action, v).await,
         "environment_time" => {
@@ -413,6 +419,26 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             return Ok(
                 json!({"menu":popup.menu.load(Ordering::Relaxed),"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some()}),
             );
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        "tray_target" | "tray_launch" if !state.isolated => {
+            #[cfg(target_os = "macos")]
+            use mac_host as host;
+            #[cfg(windows)]
+            use windows_host as host;
+            if action == "tray_target" {
+                return Ok(json!(host::tray_target(&pref).await?));
+            }
+            // A launch must never turn into a restart if Codex opened in the meantime.
+            let target = v.get("target").context("缺少 Codex 运行状态")?;
+            let target: Option<String> = serde_json::from_value(target.clone())?;
+            let mut monitor = state.monitor.lock().await;
+            ensure!(!monitor.host.stopping, "接管已暂停");
+            let current = state.prefs.lock().unwrap().clone();
+            host::tray_launch(state, &current, target.as_deref(), &mut monitor.host).await?;
+            let report = monitor.sync(app, state, true, false).await;
+            let _ = app.emit("status", &report);
+            return Ok(report);
         }
         "tray_action" => {
             tray::hide(app);

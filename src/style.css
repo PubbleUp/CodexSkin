@@ -1492,26 +1492,165 @@ html[data-mode="dark"] .extensions-grid {
 .extension-card .toggle {
   flex: none;
 }
-.extension-card :is(input, select) {
-  width: 100%;
-  height: 36px;
-  border-radius: 8px;
-  padding: 0 10px;
-  border-color: var(--ext-line);
-  font-weight: 400;
+.log-options {
+  display: grid;
+  margin-top: 16px;
+  gap: 8px;
 }
-.extension-card :is(input, select):focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: 1px;
+.log-options [role="group"] {
+  display: flex;
+  gap: 5px;
+}
+.log-options button {
+  flex: 1;
+}
+.log-options button[aria-pressed="true"] {
+  color: var(--green);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.log-preview, .log-preview span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 10px 0;
+  justify-content: space-between;
+}
+.log-preview span {
+  padding: 0 10px;
+  height: 24px;
+  font-size: 12px;
+  border: 1px solid var(--ext-line);
+  border-radius: 99px;
+  background: var(--card);
+}
+.log-preview i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.extension-card :is(.ext-input, .choice-anchor input, .ext-width input) {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--ext-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--nav) 58%, var(--card));
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 400;
+  transition: background 150ms, border-color 150ms, box-shadow 150ms;
+}
+.extension-card :is(.ext-input, .choice-anchor input, .ext-width input):hover {
+  border-color: color-mix(in srgb, var(--green) 42%, var(--ext-line));
+}
+.extension-card :is(.ext-input, .choice-anchor input, .ext-width input):focus-within {
+  outline: none;
+  background: var(--card);
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 13%, transparent);
 }
 .extension-card input::placeholder {
-  color: var(--ext-muted);
+  color: var(--muted);
+  opacity: 1;
+}
+.ext-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: text;
+}
+.ext-input input {
+  flex: 1;
+  padding: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.ext-input > svg, .choice-anchor > svg {
+  color: var(--muted);
+  width: 15px;
+  height: 15px;
+}
+.ext-input:focus-within > svg, .choice-anchor:focus-within > svg {
+  color: var(--green);
+}
+.choice-anchor {
+  position: relative;
+}
+.extension-card .choice-anchor input {
+  padding-right: 32px;
+}
+.choice-anchor input[readonly] {
+  cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
+}
+.choice-anchor input:only-child {
+  padding-right: 11px;
+}
+.image-service fieldset:disabled :is(.choice-anchor, .ext-input) {
+  opacity: 0.65;
+  pointer-events: none;
+}
+.choice-anchor > svg {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: transform 150ms;
+}
+.choice-anchor input[aria-expanded="true"] + svg {
+  transform: translateY(-50%) rotate(180deg);
+}
+.choice-options {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + 6px) 0 auto;
+  margin: 0;
+  list-style: none;
+  padding: 4px;
+  max-height: 196px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  border: 1px solid var(--ext-line);
+  background: var(--card);
+  box-shadow: 0 8px 24px #10281e1c, 0 2px 5px #10281e0a;
+}
+.choice-options[data-above="true"] {
+  inset: auto 0 calc(100% + 6px);
+}
+.choice-options li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  font-size: 13px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.choice-options li span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.choice-options li[aria-selected="true"] {
+  color: var(--green);
+  font-weight: 600;
+}
+.choice-options li[data-active="true"] {
+  background: var(--tint);
 }
 .image-fields,
 .profile-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 14px;
+  gap: 14px;
 }
 .extension-card label,
 .profile-sync strong {
@@ -1522,7 +1661,7 @@ html[data-mode="dark"] .extensions-grid {
 .profile-fields label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
+  gap: 6px;
 }
 .image-fields .field-wide {
   min-width: 0;
@@ -1543,8 +1682,7 @@ html[data-mode="dark"] .extensions-grid {
   flex-wrap: wrap;
 }
 .ext-footer button:not(.primary),
-.profile-identity button,
-.image-secret button {
+.profile-identity button {
   color: var(--ink);
   border-color: var(--ext-line);
   background: var(--card);
@@ -1583,14 +1721,28 @@ html[data-mode="dark"] .extensions-grid {
 .image-fields {
   margin: 16px 0 10px;
 }
-.image-secret {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.extension-card .image-secret {
+  padding-right: 4px;
+  gap: 3px;
+}
+.image-secret > svg {
+  margin-right: 5px;
 }
 .image-secret button {
-  width: var(--button-size);
+  width: 28px;
+  height: 28px;
   padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ext-muted);
+  background: transparent;
+}
+.image-secret button:enabled:hover {
+  color: var(--green);
+}
+.image-secret .remove-key:enabled:hover {
+  background: color-mix(in srgb, var(--ext-danger) 10%, transparent);
+  color: var(--ext-danger);
 }
 .image-service .ext-footer .primary {
   margin-left: auto;
@@ -1613,6 +1765,24 @@ html[data-mode="dark"] .extensions-grid {
 .image-service [role="alert"] {
   color: var(--ext-danger);
   background: color-mix(in srgb, var(--ext-danger) 9%, transparent);
+}
+.search-preview {
+  margin: 0;
+  padding: 10px 14px 10px 30px;
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--nav);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.search-preview li + li {
+  margin-top: 8px;
+}
+.search-preview small {
+  display: block;
+  color: var(--green);
 }
 .image-service img {
   align-self: center;
@@ -1795,10 +1965,9 @@ html[data-mode="dark"] .extensions-grid {
   font-size: 12px;
   pointer-events: none;
 }
-.ext-width input {
+.extension-card .ext-width input {
   width: 106px;
   padding-right: 30px;
-  border-color: var(--ext-line);
   font-variant-numeric: tabular-nums;
 }
 .width-presets {

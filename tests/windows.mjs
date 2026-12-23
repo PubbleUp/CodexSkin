@@ -44,13 +44,14 @@ try {
     const menu = JSON.parse(readFileSync(join(dir, "menu.json"), "utf8"));
     console.log(quick, menu);
     assert(quick.text.includes("启用皮肤") && quick.text.includes("自动接管"));
+    assert(quick.text.includes("启动 Codex"));
     assert(
       menu.text.includes("打开主界面") && menu.text.includes("恢复外观并退出"),
     );
     assert.equal(quick.overflow, 0);
     assert.equal(menu.overflow, 0);
     for (const [panel, width, height] of [
-      [quick, 278, 248],
+      [quick, 278, 292],
       [menu, 170, 76],
     ]) {
       assert(

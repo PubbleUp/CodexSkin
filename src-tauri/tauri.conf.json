@@ -1,6 +1,6 @@
 {
   "productName": "Codex Skin",
-  "version": "2.1.1",
+  "version": "2.4.0",
   "identifier": "com.pubbleup.codexskin",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -23,7 +23,7 @@
         "url": "index.html?tray=1",
         "title": "Codex Skin · 托盘",
         "width": 278,
-        "height": 248,
+        "height": 292,
         "decorations": false,
         "transparent": true,
         "resizable": false,

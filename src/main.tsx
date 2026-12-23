@@ -1,4 +1,6 @@
 import packageInfo from "../package.json";
+import { ExtensionChoice } from "./ExtensionChoice";
+import logLabels from "../runtime/log-labels.json";
 import { getPalette } from "./palette.js";
 import React, {
   useState as use,
@@ -36,6 +38,7 @@ import {
   ArrowUpRight,
   Check,
   ImagePlus,
+  Globe,
   Eye,
   EyeOff,
   Download,
@@ -54,10 +57,45 @@ import {
   CloudDownload,
   PanelLeft,
   UserRound,
+  Mail,
+  AtSign,
+  Link2,
+  KeyRound,
 } from "lucide-react";
 import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
 type Dict = Record<string, any>;
+const logStyles = ["formal", "friendly", "playful"];
+
+function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => void }) {
+  const selected = Math.max(0, logStyles.indexOf(prefs.session_log_style));
+  return (
+    <section className="extension-card" aria-label="会话日志">
+      <div className="ext-heading">
+        <MessagesSquare />
+        <h3>会话日志</h3>
+        <Toggle label="会话日志" on={!!prefs.session_log} set={(session_log) => save({ session_log })} />
+      </div>
+      <small>在输入框上方查看当前会话的执行状态和耗时。点击状态可展开最近记录。</small>
+      {prefs.session_log && (
+        <div className="log-options">
+          <small>日志风格</small>
+          <div role="group" aria-label="日志风格">
+            {["正式", "亲切", "调皮"].map((name, index) => (
+              <button key={name} aria-pressed={selected === index}
+                onClick={() => save({ session_log_style: logStyles[index] })}>{name}</button>
+            ))}
+          </div>
+          <div className="log-preview">
+            <small>效果预览</small>
+            <span><i style={{ background: logLabels.reason[0] }} />{logLabels.reason[selected + 1]} · 3.2s</span>
+          </div>
+          <small>每个会话保留最近 200 条，刷新窗口或关闭功能后清空。</small>
+        </div>
+      )}
+    </section>
+  );
+}
 type Theme = { id: string; name: string; builtin: boolean; appearance: string };
 type ImportedTheme = {
   id: string;
@@ -2457,6 +2495,7 @@ function App() {
         {page === 7 && (
           <div className="extensions-grid">
             <ImageService isolated={m.isolated} />
+            <SearchService isolated={m.isolated} />
             <ProfileEditor
               status={status}
               initial={p.profile}
@@ -2511,6 +2550,7 @@ function App() {
                 </div>
               </div>
             </section>
+            <SessionLogCard prefs={p} save={(delta) => settings(delta, true)} />
             <EnvironmentTime isolated={m.isolated} />
           </div>
         )}
@@ -2881,7 +2921,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
             : !saved.running ? "保存配置以重新连接网关。"
             : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
             : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
-            : "请重启 Codex 并在新对话中尝试生图。"}
+            : "正在等待 Codex 对话。首次启用后请重启 Codex。"}
         </small>
         {error && <small role="alert">{error}</small>}
         {draft && saved && (
@@ -2889,12 +2929,16 @@ function ImageService({ isolated }: { isolated: boolean }) {
             {saved.error && <small role="alert">{saved.error}</small>}
             <div className="image-fields">
               <label className="field-wide">生图 Base URL
-                <input placeholder="https://api.example.com/v1" spellCheck={false}
-                  value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
+                <span className="ext-input">
+                  <Link2 aria-hidden="true" />
+                  <input placeholder="https://api.example.com/v1" spellCheck={false}
+                    value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
+                </span>
               </label>
               <div className="field-wide">
                 <label htmlFor="image-key">API Key</label>
-                <div className="image-secret">
+                <div className="ext-input image-secret">
+                  <KeyRound aria-hidden="true" />
                   <input id="image-key" autoComplete="off" spellCheck={false}
                     type={visible ? "text" : "password"} value={key}
                     placeholder={hasKey ? "已保存，留空保留" : "输入生图接口密钥"}
@@ -2902,38 +2946,23 @@ function ImageService({ isolated }: { isolated: boolean }) {
                   <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
                     {visible ? <EyeOff /> : <Eye />}
                   </button>
-                  {saved.hasKey && <button title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
+                  {saved.hasKey && <button className="remove-key" title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
                 </div>
               </div>
-              <label>生图模型
-                <input list="image-models" value={draft.model} placeholder="输入或选择模型"
-                  onChange={(e) => change({ model: e.target.value })} />
-                <datalist id="image-models">
-                  {models.map((model) => <option key={model} value={model} />)}
-                </datalist>
-              </label>
-              <label>内置 OpenAI 登录方式
-                <select value={draft.apiLogin ? "api" : "chatgpt"}
-                  onChange={(e) => change({ apiLogin: e.target.value === "api" })}>
-                  <option value="chatgpt">ChatGPT 账号</option>
-                  <option value="api">OpenAI API Key</option>
-                </select>
-              </label>
-              <label>默认尺寸
-                <input list="image-sizes" placeholder="自动" value={draft.size}
-                  onChange={(e) => change({ size: e.target.value })} />
-                <datalist id="image-sizes">
-                  {["1024x1024", "1536x1024", "1024x1536"].map((size) => <option key={size} value={size} />)}
-                </datalist>
-              </label>
-              <label>默认质量
-                <select value={draft.quality} onChange={(e) => change({ quality: e.target.value })}>
-                  <option value="">自动</option>
-                  <option value="low">低</option>
-                  <option value="medium">中</option>
-                  <option value="high">高</option>
-                </select>
-              </label>
+              <ExtensionChoice id="image-model" label="生图模型" placeholder="输入或选择模型"
+                value={draft.model} options={models.map((model) => [model, model])}
+                onChange={(model) => change({ model })} />
+              <ExtensionChoice id="image-login" label="内置 OpenAI 登录方式"
+                value={draft.apiLogin ? "api" : "chatgpt"}
+                options={[["chatgpt", "ChatGPT 账号"], ["api", "OpenAI API Key"]]}
+                onChange={(login) => change({ apiLogin: login === "api" })} />
+              <ExtensionChoice id="image-size" label="默认尺寸" placeholder="自动"
+                value={draft.size}
+                options={[["", "自动"], ["1024x1024", "1024x1024"], ["1536x1024", "1536x1024"], ["1024x1536", "1024x1536"]]}
+                onChange={(size) => change({ size })} />
+              <ExtensionChoice id="image-quality" label="默认质量"
+                value={draft.quality} options={[["", "自动"], ["low", "低"], ["medium", "中"], ["high", "高"]]}
+                onChange={(quality) => change({ quality })} />
             </div>
             <small>API Key 模式优先使用同地址的对话供应商。启停网关或切换登录方式后，请重启 Codex。</small>
             {preview && <img alt="生图测试结果" src={preview} />}
@@ -2952,6 +2981,180 @@ function ImageService({ isolated }: { isolated: boolean }) {
             </div>
           </>
         )}
+      </fieldset>
+    </section>
+  );
+}
+
+type SearchConfig = {
+  provider: "Tavily" | "Exa";
+  mode: "direct" | "nativeFirst";
+  limit: number;
+  enabled: boolean;
+};
+type SearchStatus = SearchConfig & {
+  running: boolean;
+  keys: string[];
+  count: number;
+  last: string | null;
+  error: string;
+};
+type SearchPreview = { ms: number; results: { title: string; url: string }[] };
+
+function SearchService({ isolated }: { isolated: boolean }) {
+  const [saved, setSaved] = use<SearchStatus>();
+  const [draft, setDraft] = use<SearchConfig>();
+  const [key, setKey] = use("");
+  const [visible, reveal] = use(false);
+  const [busy, setBusy] = use("");
+  const [error, setError] = use("");
+  const [notice, setNotice] = use("");
+  const [preview, setPreview] = use<SearchPreview>();
+
+  function load(next: SearchStatus) {
+    setSaved(next);
+    const { provider, mode, limit, enabled } = next;
+    setDraft({ provider, mode, limit, enabled });
+    setKey("");
+    reveal(false);
+  }
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      try {
+        const next = await api<SearchStatus>("search_status");
+        if (active) saved ? setSaved(next) : load(next);
+      } catch (e) {
+        if (active) setError(String(e));
+      }
+    }
+    if (!saved) void refresh();
+    const timer = saved?.enabled && !busy && !isolated
+      ? window.setInterval(refresh, 2500) : undefined;
+    return () => { active = false; window.clearInterval(timer); };
+  }, [!!saved, saved?.enabled, busy, isolated]);
+
+  function change(patch: Partial<SearchConfig>) {
+    if (!draft) return;
+    if (patch.provider && patch.provider !== draft.provider) {
+      setKey("");
+      reveal(false);
+    }
+    setDraft({ ...draft, ...patch });
+    setError("");
+    setNotice("");
+    setPreview(undefined);
+  }
+  async function run(action: string, enabled = !!saved?.enabled) {
+    if (isolated || !saved || !draft || busy) return;
+    setBusy(action);
+    setError("");
+    setNotice("");
+    setPreview(undefined);
+    try {
+      const name = draft.provider;
+      if (action === "search_test" && !(await confirm(
+        "将使用 " + name + " 搜索“Rust programming language”，可能消耗搜索额度。",
+        { title: "测试搜索", okLabel: "搜索", cancelLabel: "取消" },
+      ))) return;
+      if (action === "search_clear" && !(await confirm(
+        "从系统凭据管理器删除 " + name + " 的密钥？" +
+          (name === saved.provider && saved.enabled ? "这会同时关闭联网搜索。" : ""),
+        { title: "清除密钥", okLabel: "清除", cancelLabel: "取消" },
+      ))) return;
+      if (action === "search_save" && enabled && (!saved.running || saved.provider !== name) &&
+        !(await confirm(
+          "Codex Skin 会临时修改 config.toml，让第三方 Responses 对话经过本机 HTTP 网关。搜索时会把模型生成的关键词和搜索限制发送至 " +
+          name + "，可能消耗额度。请保持 Codex Skin 运行，首次启用后重启 Codex。",
+          { title: "启用联网搜索", okLabel: "保存并启用", cancelLabel: "取消" },
+        ))) return;
+      const data = { config: { ...draft, enabled }, key: action === "search_save" || action === "search_test" ? key : "" };
+      if (action === "search_test") {
+        const result = await api<SearchPreview>(action, data);
+        setPreview(result);
+        setNotice(name + " 返回 " + result.results.length + " 条结果，用时 " + result.ms + " ms");
+      } else {
+        const result = await api<SearchStatus>(action, data);
+        load(result);
+        setNotice(saved.enabled !== result.enabled || (!saved.running && result.running)
+          ? "已更新网关，请完全退出并重新启动 Codex。"
+          : action === "search_clear" ? "已清除 " + name + " 密钥" : "搜索配置已保存");
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const hasKey = draft && saved?.keys.includes(draft.provider);
+  const ready = !!(hasKey || key.trim());
+  return (
+    <section className="extension-card image-service" aria-label="联网搜索">
+      <fieldset disabled={isolated || !!busy || !saved}>
+        <div className="ext-heading">
+          <Globe />
+          <h3>联网搜索</h3>
+          <Toggle label="联网搜索" on={!!saved?.enabled}
+            disabled={!saved?.enabled && !ready}
+            set={(on) => run(on ? "search_save" : "search_disable", on)} />
+        </div>
+        <small className="gateway-state" role="status">
+          <span className={saved?.running ? "running" : ""}>
+            {saved?.running ? "运行中 · " + saved.provider : saved?.enabled ? "未连接" : "未启用"}
+          </span>
+          {isolated ? "隔离模式下不可用" : !saved ? "正在读取配置…"
+            : !saved.enabled ? "为第三方 Responses 中转提供联网搜索。"
+            : !saved.running ? "保存配置以重新连接网关。"
+            : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}
+        </small>
+        {(error || saved?.error) && <small role="alert">{error || saved?.error}</small>}
+        {draft && saved && <>
+          <div className="image-fields">
+            <ExtensionChoice id="search-mode" label="搜索模式" value={draft.mode}
+              options={[["direct", "直接替换"], ["nativeFirst", "原生优先"]]}
+              onChange={(mode) => change({ mode: mode as SearchConfig["mode"] })} />
+            <ExtensionChoice id="search-provider" label="搜索服务" value={draft.provider}
+              options={[["Tavily", "Tavily"], ["Exa", "Exa"]]}
+              onChange={(provider) => change({ provider: provider as SearchConfig["provider"] })} />
+            <div className="field-wide">
+              <label htmlFor="search-key">{draft.provider} API Key</label>
+              <div className="ext-input image-secret">
+                <KeyRound aria-hidden="true" />
+                <input id="search-key" type={visible ? "text" : "password"} value={key}
+                  autoComplete="off" spellCheck={false}
+                  placeholder={hasKey ? "已保存，留空保留" : "输入搜索服务密钥"}
+                  onChange={(e) => { setKey(e.target.value); change({}); }} />
+                <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
+                  {visible ? <EyeOff /> : <Eye />}
+                </button>
+                {hasKey && <button className="remove-key" title="清除已保存的密钥" onClick={() => run("search_clear")}><Trash2 /></button>}
+              </div>
+            </div>
+            <div className="field-wide">
+              <ExtensionChoice id="search-limit" label="搜索结果数量" value={String(draft.limit)}
+                options={Array.from({ length: 10 }, (_, i) => [String(i + 1), (i + 1) + " 条"])}
+                onChange={(limit) => change({ limit: Number(limit) })} />
+            </div>
+          </div>
+          <small>{draft.mode === "direct"
+            ? "模型请求联网时直接使用 " + draft.provider + "。需要中转支持函数调用。"
+            : "仅在原生搜索明确不可用且尚未输出时切换。遇到空结果或输出中断，请改用直接替换。"}
+            启停后请重启 Codex。</small>
+          {preview && !!preview.results.length && <ol className="search-preview">
+            {preview.results.map(({ title, url }, i) => <li key={i}>
+              <strong>{title || url}</strong><small>{url}</small>
+            </li>)}
+          </ol>}
+          {notice && <small role="status">{notice}</small>}
+          <div className="ext-footer">
+            <button disabled={!ready} onClick={() => run("search_test")}>
+              <Globe />{busy === "search_test" ? "搜索中…" : "测试搜索"}
+            </button>
+            <button className="primary" disabled={!ready} onClick={() => run("search_save")}>
+              <Check />{busy === "search_save" ? "保存中…" : saved.enabled && !saved.running ? "保存并重新连接" : "保存配置"}
+            </button>
+          </div>
+        </>}
       </fieldset>
     </section>
   );
@@ -3055,7 +3258,7 @@ function ChatLayoutEditor({
       <small>范围 320–7680 px，回车或移开焦点后自动保存。</small>
       <div className="ext-note">
         <Info />
-        <small>可独立于皮肤使用。开启后，宽度设置优先于 Codex++。</small>
+        <small>可独立于皮肤使用。开启后，优先使用这里设置的宽度。</small>
       </div>
     </section>
   );
@@ -3200,24 +3403,27 @@ function ProfileEditor({
         }).map(([key, title]) => (
           <label key={key}>
             {title}
-            <input
-              aria-label={title}
-              placeholder="留空使用默认值"
-              type={key === "email" ? "email" : "text"}
-              maxLength={key === "email" ? 254 : 64}
-              value={draft[key]}
-              onChange={(e) => change({ [key]: e.target.value })}
-            />
+            <span className="ext-input">
+              {key === "name" ? <UserRound /> : key === "username" ? <AtSign /> : <Mail />}
+              <input
+                aria-label={title}
+                placeholder="留空使用默认值"
+                type={key === "email" ? "email" : "text"}
+                maxLength={key === "email" ? 254 : 64}
+                value={draft[key]}
+                onChange={(e) => change({ [key]: e.target.value })}
+              />
+            </span>
           </label>
         ))}
       </div>
       <div className="profile-sync">
         <div>
-          <strong>同步到 Codex++</strong>
-          <small>同步以上资料和头像。关闭同步或退出时恢复原资料。</small>
+          <strong>同步到虚拟账号</strong>
+          <small>将资料和头像写入本机的虚拟账号配置。关闭同步或退出时恢复原资料。</small>
         </div>
         <Toggle
-          label="同步到 Codex++"
+          label="同步到虚拟账号"
           on={!!draft.sync_plus}
           set={(sync_plus) => change({ sync_plus })}
         />
