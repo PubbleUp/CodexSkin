@@ -1,4 +1,5 @@
 import packageInfo from "../package.json";
+import { ExtensionChoice } from "./ExtensionChoice";
 import logLabels from "../runtime/log-labels.json";
 import { getPalette } from "./palette.js";
 import React, {
@@ -55,6 +56,10 @@ import {
   CloudDownload,
   PanelLeft,
   UserRound,
+  Mail,
+  AtSign,
+  Link2,
+  KeyRound,
 } from "lucide-react";
 import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
@@ -2922,12 +2927,16 @@ function ImageService({ isolated }: { isolated: boolean }) {
             {saved.error && <small role="alert">{saved.error}</small>}
             <div className="image-fields">
               <label className="field-wide">生图 Base URL
-                <input placeholder="https://api.example.com/v1" spellCheck={false}
-                  value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
+                <span className="ext-input">
+                  <Link2 aria-hidden="true" />
+                  <input placeholder="https://api.example.com/v1" spellCheck={false}
+                    value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
+                </span>
               </label>
               <div className="field-wide">
                 <label htmlFor="image-key">API Key</label>
-                <div className="image-secret">
+                <div className="ext-input image-secret">
+                  <KeyRound aria-hidden="true" />
                   <input id="image-key" autoComplete="off" spellCheck={false}
                     type={visible ? "text" : "password"} value={key}
                     placeholder={hasKey ? "已保存，留空保留" : "输入生图接口密钥"}
@@ -2935,38 +2944,23 @@ function ImageService({ isolated }: { isolated: boolean }) {
                   <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
                     {visible ? <EyeOff /> : <Eye />}
                   </button>
-                  {saved.hasKey && <button title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
+                  {saved.hasKey && <button className="remove-key" title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
                 </div>
               </div>
-              <label>生图模型
-                <input list="image-models" value={draft.model} placeholder="输入或选择模型"
-                  onChange={(e) => change({ model: e.target.value })} />
-                <datalist id="image-models">
-                  {models.map((model) => <option key={model} value={model} />)}
-                </datalist>
-              </label>
-              <label>内置 OpenAI 登录方式
-                <select value={draft.apiLogin ? "api" : "chatgpt"}
-                  onChange={(e) => change({ apiLogin: e.target.value === "api" })}>
-                  <option value="chatgpt">ChatGPT 账号</option>
-                  <option value="api">OpenAI API Key</option>
-                </select>
-              </label>
-              <label>默认尺寸
-                <input list="image-sizes" placeholder="自动" value={draft.size}
-                  onChange={(e) => change({ size: e.target.value })} />
-                <datalist id="image-sizes">
-                  {["1024x1024", "1536x1024", "1024x1536"].map((size) => <option key={size} value={size} />)}
-                </datalist>
-              </label>
-              <label>默认质量
-                <select value={draft.quality} onChange={(e) => change({ quality: e.target.value })}>
-                  <option value="">自动</option>
-                  <option value="low">低</option>
-                  <option value="medium">中</option>
-                  <option value="high">高</option>
-                </select>
-              </label>
+              <ExtensionChoice id="image-model" label="生图模型" placeholder="输入或选择模型"
+                value={draft.model} options={models.map((model) => [model, model])}
+                onChange={(model) => change({ model })} />
+              <ExtensionChoice id="image-login" label="内置 OpenAI 登录方式"
+                value={draft.apiLogin ? "api" : "chatgpt"}
+                options={[["chatgpt", "ChatGPT 账号"], ["api", "OpenAI API Key"]]}
+                onChange={(login) => change({ apiLogin: login === "api" })} />
+              <ExtensionChoice id="image-size" label="默认尺寸" placeholder="自动"
+                value={draft.size}
+                options={[["", "自动"], ["1024x1024", "1024x1024"], ["1536x1024", "1536x1024"], ["1024x1536", "1024x1536"]]}
+                onChange={(size) => change({ size })} />
+              <ExtensionChoice id="image-quality" label="默认质量"
+                value={draft.quality} options={[["", "自动"], ["low", "低"], ["medium", "中"], ["high", "高"]]}
+                onChange={(quality) => change({ quality })} />
             </div>
             <small>API Key 模式优先使用同地址的对话供应商。启停网关或切换登录方式后，请重启 Codex。</small>
             {preview && <img alt="生图测试结果" src={preview} />}
@@ -3233,14 +3227,17 @@ function ProfileEditor({
         }).map(([key, title]) => (
           <label key={key}>
             {title}
-            <input
-              aria-label={title}
-              placeholder="留空使用默认值"
-              type={key === "email" ? "email" : "text"}
-              maxLength={key === "email" ? 254 : 64}
-              value={draft[key]}
-              onChange={(e) => change({ [key]: e.target.value })}
-            />
+            <span className="ext-input">
+              {key === "name" ? <UserRound /> : key === "username" ? <AtSign /> : <Mail />}
+              <input
+                aria-label={title}
+                placeholder="留空使用默认值"
+                type={key === "email" ? "email" : "text"}
+                maxLength={key === "email" ? 254 : 64}
+                value={draft[key]}
+                onChange={(e) => change({ [key]: e.target.value })}
+              />
+            </span>
           </label>
         ))}
       </div>
