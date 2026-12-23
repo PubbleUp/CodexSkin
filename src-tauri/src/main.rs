@@ -270,7 +270,7 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     let base = themes
         .parent()
         .and_then(|p| p.parent())
-        .context("请选择 Codex++ 的 dream-skin/themes")?;
+        .context("请选择 dream-skin/themes 目录")?;
     ensure!(
         themes.canonicalize()? != dir.join("dream-skin/themes").canonicalize()?,
         "不能导入自身主题库"
@@ -402,6 +402,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
+        "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
             return image_gateway::action(app, state, action, v).await,
         "environment_time" => {
