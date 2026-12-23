@@ -98,7 +98,7 @@ impl Anchor {
 }
 
 fn popup_size(menu: bool) -> (f64, f64) {
-    if menu { (170., 76.) } else { (278., 248.) }
+    if menu { (170., 76.) } else { (278., 292.) }
 }
 
 #[derive(Default)]
@@ -348,11 +348,11 @@ mod tests {
             icon: rect(-450., 1156., 24., 24.),
             visible: rect(-1920., 100., 1920., 1056.),
         };
-        assert_eq!(anchor.popup_frame(false), rect(-577., 904., 278., 248.));
+        assert_eq!(anchor.popup_frame(false), rect(-577., 860., 278., 292.));
         assert_eq!(anchor.popup_frame(true), rect(-523., 1076., 170., 76.));
         // Right edge of the left-hand display borders the primary display.
         anchor.icon.origin.x = -24.;
-        assert_eq!(anchor.popup_frame(false), rect(-286., 904., 278., 248.));
+        assert_eq!(anchor.popup_frame(false), rect(-286., 860., 278., 292.));
         assert_eq!(anchor.popup_frame(true), rect(-178., 1076., 170., 76.));
     }
 }

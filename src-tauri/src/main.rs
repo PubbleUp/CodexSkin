@@ -419,6 +419,26 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 json!({"menu":popup.menu.load(Ordering::Relaxed),"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some()}),
             );
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        "tray_target" | "tray_launch" if !state.isolated => {
+            #[cfg(target_os = "macos")]
+            use mac_host as host;
+            #[cfg(windows)]
+            use windows_host as host;
+            if action == "tray_target" {
+                return Ok(json!(host::tray_target(&pref).await?));
+            }
+            // A launch must never turn into a restart if Codex opened in the meantime.
+            let target = v.get("target").context("缺少 Codex 运行状态")?;
+            let target: Option<String> = serde_json::from_value(target.clone())?;
+            let mut monitor = state.monitor.lock().await;
+            ensure!(!monitor.host.stopping, "接管已暂停");
+            let current = state.prefs.lock().unwrap().clone();
+            host::tray_launch(state, &current, target.as_deref(), &mut monitor.host).await?;
+            let report = monitor.sync(app, state, true, false).await;
+            let _ = app.emit("status", &report);
+            return Ok(report);
+        }
         "tray_action" => {
             tray::hide(app);
             tray_action(app, v["key"].as_str().unwrap_or_default());

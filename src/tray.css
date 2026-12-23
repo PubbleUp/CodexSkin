@@ -139,13 +139,81 @@ html[data-mode="dark"] .tray-shell .toggle.active {
 .tray-shell.quick button[role="switch"]:focus-visible {
   outline-offset: -2px;
 }
+.quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  margin: 1px 0 0;
+}
+.quick-actions small {
+  margin: 0 auto 0 6px;
+  white-space: nowrap;
+}
+.quick-actions button {
+  width: auto;
+  justify-content: center;
+  border-radius: 10px;
+  height: 34px;
+  font-weight: 600;
+}
+.quick-actions .codex-action {
+  color: #fff;
+  background: #19795d;
+  box-shadow: inset 0 1px 0 #ffffff18, 0 1px 2px #103b2b18;
+}
+.quick-actions .codex-action:only-child {
+  width: 100%;
+}
+.quick-actions .codex-action svg {
+  color: inherit;
+  stroke-width: 2;
+}
+.quick-actions .codex-action:enabled:is(:hover, :focus-visible) {
+  color: white;
+  background: #14674f;
+}
+.quick-actions .codex-action:focus-visible {
+  outline-offset: 2px;
+}
+html[data-mode="dark"] .quick-actions .codex-action {
+  background: #82d6b7;
+  color: #10362b;
+}
+html[data-mode="dark"] .quick-actions .codex-action:enabled:hover {
+  background: #9fe4cb;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .codex-action[aria-busy="true"] svg {
+    animation: tray-spin 1s linear infinite;
+  }
+  @keyframes tray-spin {
+    to { transform: rotate(360deg); }
+  }
+}
 .quick-error {
   position: absolute;
-  inset: auto 10px 12px;
+  inset: auto 10px 56px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-height: 70%;
+  overflow: auto;
   padding: 10px;
   background: var(--ink);
   color: var(--card);
   border-radius: 8px;
   overflow-wrap: anywhere;
   font-size: 12px;
+}
+.quick-error button {
+  margin-left: auto;
+  padding: 0;
+  width: 22px;
+  height: 22px;
+  justify-content: center;
+}
+.quick-error button svg {
+  color: inherit;
 }

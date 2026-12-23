@@ -9,6 +9,9 @@ import {
   PanelTop,
   Palette,
   ChevronRight,
+  RotateCcw,
+  RefreshCw,
+  X,
 } from "lucide-react";
 import "./tray.css";
 type Prefs = {
@@ -21,6 +24,7 @@ type Prefs = {
   appearance: string;
 };
 type Overview = {
+  isolated: boolean;
   prefs: Prefs;
   themes: { id: string; name: string }[];
   dark: boolean;
@@ -39,8 +43,29 @@ export function TrayPopup() {
     [model, setModel] = useState<Overview>(),
     [status, setStatus] = useState<Status>(),
     [err, error] = useState(""),
-    [pending, busy] = useState(false);
+    [pending, busy] = useState(false),
+    [target, setTarget] = useState<string | null>(),
+    [checkFailed, setCheckFailed] = useState(false),
+    [confirming, setConfirming] = useState<string>(),
+    [launching, setLaunching] = useState("");
   const root = useRef<HTMLDivElement>(null);
+  const request = useRef(0);
+  const checkTarget = async () => {
+    const ticket = ++request.current;
+    try {
+      const id = await call<string | null>("tray_target");
+      if (ticket !== request.current) return;
+      setTarget(id);
+      setCheckFailed(false);
+      setConfirming((prev) => (prev === id ? prev : undefined));
+    } catch (e) {
+      if (ticket !== request.current) return;
+      setTarget(undefined);
+      setCheckFailed(true);
+      setConfirming(undefined);
+      error(String(e));
+    }
+  };
   useEffect(() => {
     document.documentElement.classList.add("popup");
     const key = (e: KeyboardEvent) => {
@@ -54,6 +79,7 @@ export function TrayPopup() {
       error("");
       const data = await call<Overview>("overview");
       setModel(data);
+      if (!info.menu && !data.isolated) void checkTarget();
       if (shown && info.smoke)
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {
@@ -89,6 +115,10 @@ export function TrayPopup() {
     };
     const subscriptions = [
       listen<boolean>("popup-refresh", (e) => {
+        ++request.current;
+        setConfirming(undefined);
+        setTarget(undefined);
+        setCheckFailed(false);
         setMenu(e.payload);
         void refresh(true);
       }),
@@ -113,6 +143,10 @@ export function TrayPopup() {
           : "light"
         : prefs?.appearance;
   }, [dark, prefs?.appearance]);
+  useEffect(() => {
+    if (status && !menu && model && !model.isolated && !launching && document.hasFocus())
+      void checkTarget();
+  }, [status, model?.isolated]);
   if (!prefs) return null;
   const id = prefs.follow ? (dark ? prefs.night : prefs.day) : prefs.selected;
   const current = model?.themes.find((t) => t.id === id)?.name;
@@ -133,6 +167,39 @@ export function TrayPopup() {
     }
   };
   const active = prefs.enabled && !!status?.applied;
+  const checking = !model?.isolated && target === undefined;
+  const actionLabel = checking
+    ? checkFailed ? "重新检查 Codex" : "正在检查 Codex…"
+    : target ? "重启 Codex" : "启动 Codex";
+  const launch = async () => {
+    if (pending || model?.isolated) return;
+    if (target === undefined) {
+      error("");
+      setCheckFailed(false);
+      await checkTarget();
+      return;
+    }
+    if (target && confirming !== target) {
+      setConfirming(target);
+      return;
+    }
+    ++request.current;
+    setConfirming(undefined);
+    setLaunching(target ? "正在重启 Codex…" : "正在启动 Codex…");
+    busy(true);
+    error("");
+    try {
+      const result = await call<Status & { error?: string }>("tray_launch", { target });
+      setStatus(result);
+      if (result.error) error(result.error);
+    } catch (e) {
+      error(String(e));
+    } finally {
+      await checkTarget();
+      setLaunching("");
+      busy(false);
+    }
+  };
   return (
     <div
       ref={root}
@@ -189,9 +256,31 @@ export function TrayPopup() {
               </span>
             </button>
           ))}
+          <div className="quick-actions">
+            {confirming ? (
+              <>
+                <small>可能中断任务</small>
+                <button onClick={() => setConfirming(undefined)}>取消</button>
+                <button className="codex-action" disabled={pending} onClick={launch}>
+                  确认重启
+                </button>
+              </>
+            ) : (
+              <button
+                className="codex-action"
+                disabled={pending || model?.isolated || (checking && !checkFailed)}
+                aria-busy={!!launching}
+                onClick={launch}
+              >
+                {launching || checking ? <RefreshCw /> : target ? <RotateCcw /> : <Power />}
+                {launching || actionLabel}
+              </button>
+            )}
+          </div>
           {err && (
-            <div className="quick-error" onClick={() => error("")}>
+            <div className="quick-error" role="alert">
               {err}
+              <button aria-label="关闭提示" onClick={() => error("")}><X /></button>
             </div>
           )}
         </>
