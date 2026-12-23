@@ -480,9 +480,9 @@ mod tests {
             ),
             (
                 r#"[{"type":"page","url":"app://-/index.html?initialRoute=/avatar-overlay"}]"#,
-                Some("打开 Codex 窗口"),
+                Some("检查 Codex 窗口"),
             ),
-            ("not json", Some("已被占用")),
+            ("not json", Some("本机连接暂不可用")),
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             let pref = Prefs {
