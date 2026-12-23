@@ -51,6 +51,7 @@ async fn catalogs() {
 
 mod codex_config;
 mod connection;
+mod session_log;
 #[cfg(windows)]
 mod windows_host;
 mod image_gateway;
@@ -79,6 +80,8 @@ struct Prefs {
     profile: LocalProfile,
     enabled: bool,
     session_delete: bool,
+    session_log: bool,
+    session_log_style: session_log::Style,
     session_delete_shortcut: String,
     chat_center: bool,
     chat_width: u16,
@@ -111,6 +114,8 @@ impl Default for Prefs {
         Self {
             enabled: false,
             session_delete: false,
+            session_log: false,
+            session_log_style: session_log::Style::Formal,
             session_delete_shortcut: "Delete".into(),
             profile: LocalProfile::default(),
             chat_center: false,

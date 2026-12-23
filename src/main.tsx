@@ -1,4 +1,5 @@
 import packageInfo from "../package.json";
+import logLabels from "../runtime/log-labels.json";
 import { getPalette } from "./palette.js";
 import React, {
   useState as use,
@@ -58,6 +59,37 @@ import {
 import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
 type Dict = Record<string, any>;
+const logStyles = ["formal", "friendly", "playful"];
+
+function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => void }) {
+  const selected = Math.max(0, logStyles.indexOf(prefs.session_log_style));
+  return (
+    <section className="extension-card" aria-label="会话日志">
+      <div className="ext-heading">
+        <MessagesSquare />
+        <h3>会话日志</h3>
+        <Toggle label="会话日志" on={!!prefs.session_log} set={(session_log) => save({ session_log })} />
+      </div>
+      <small>在输入框上方查看当前会话的执行状态和耗时。点击状态可展开最近记录。</small>
+      {prefs.session_log && (
+        <div className="log-options">
+          <small>日志风格</small>
+          <div role="group" aria-label="日志风格">
+            {["正式", "亲切", "调皮"].map((name, index) => (
+              <button key={name} aria-pressed={selected === index}
+                onClick={() => save({ session_log_style: logStyles[index] })}>{name}</button>
+            ))}
+          </div>
+          <div className="log-preview">
+            <small>效果预览</small>
+            <span><i style={{ background: logLabels.reason[0] }} />{logLabels.reason[selected + 1]} · 3.2s</span>
+          </div>
+          <small>每个会话保留最近 200 条，刷新窗口或关闭功能后清空。</small>
+        </div>
+      )}
+    </section>
+  );
+}
 type Theme = { id: string; name: string; builtin: boolean; appearance: string };
 type ImportedTheme = {
   id: string;
@@ -2511,6 +2543,7 @@ function App() {
                 </div>
               </div>
             </section>
+            <SessionLogCard prefs={p} save={(delta) => settings(delta, true)} />
             <EnvironmentTime isolated={m.isolated} />
           </div>
         )}

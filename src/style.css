@@ -1492,6 +1492,43 @@ html[data-mode="dark"] .extensions-grid {
 .extension-card .toggle {
   flex: none;
 }
+.log-options {
+  display: grid;
+  margin-top: 16px;
+  gap: 8px;
+}
+.log-options [role="group"] {
+  display: flex;
+  gap: 5px;
+}
+.log-options button {
+  flex: 1;
+}
+.log-options button[aria-pressed="true"] {
+  color: var(--green);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.log-preview, .log-preview span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 10px 0;
+  justify-content: space-between;
+}
+.log-preview span {
+  padding: 0 10px;
+  height: 24px;
+  font-size: 12px;
+  border: 1px solid var(--ext-line);
+  border-radius: 99px;
+  background: var(--card);
+}
+.log-preview i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
 .extension-card :is(input, select) {
   width: 100%;
   height: 36px;
