@@ -1,0 +1,61 @@
+:host {
+  display: flex !important;
+  position: relative;
+  z-index: 3;
+  justify-content: flex-end;
+  align-self: stretch;
+  min-width: 0;
+  margin: 0 0 5px;
+  pointer-events: none !important;
+  font: 12px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#29313e, #edf1f8);
+  -webkit-app-region: no-drag;
+}
+* { box-sizing: border-box }
+.pill, .panel {
+  pointer-events: auto;
+  color: inherit;
+  background: light-dark(rgb(253 254 255 / .89), rgb(35 38 44 / .9));
+  border: 1px solid light-dark(#25324624, #ffffff2b);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 2px 7px #101c3010;
+}
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 10px;
+  font: inherit;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.pill:hover { border-color: currentColor }
+.arrow { width: 6px; height: 6px; border: solid currentColor; border-width: 1px 1px 0 0; transform: translateY(1px) rotate(-45deg); opacity: .65 }
+[aria-expanded="true"] .arrow { transform: translateY(-1px) rotate(135deg) }
+.dot { width: 6px; height: 6px; flex: none; border-radius: 50% }
+@media (prefers-reduced-motion: no-preference) {
+  .live { animation: pulse 1.8s ease-in-out infinite }
+  @keyframes pulse { 50% { opacity: .5; transform: scale(.86) } }
+}
+.elapsed:not(:empty)::before { content: "· "; }
+.time, .duration, .elapsed, .total { opacity: .75; white-space: nowrap }
+.panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: min(280px, 100%);
+  border-radius: 13px;
+  padding: 4px;
+  box-shadow: 0 6px 22px #101c301a;
+}
+.head, .row { display: grid; align-items: center; gap: 7px; padding: 0 8px }
+.head { grid-template-columns: minmax(0,1fr) auto; height: 30px; margin-bottom: 3px; border-bottom: 1px solid #8899aa36 }
+.label, .model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.list { max-height: min(130px, var(--space)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+.row { grid-template-columns: 6px auto minmax(0,1fr) auto; height: 26px }
+.row.next { border-top: 1px dashed #8899aa4a }
+.time, .duration { font-size: 11px }
+.row:last-child { background: #8799ad1c; border-radius: 7px }

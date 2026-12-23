@@ -23,11 +23,17 @@ struct Desktop {
     path: PathBuf,
     fresh: bool,
     debugging: bool,
+    #[serde(rename = "usesPort")]
+    uses_port: bool,
 }
 
 impl Desktop {
     fn key(&self) -> (u32, u64) {
         (self.pid, self.started)
+    }
+
+    fn identity(&self) -> String {
+        format!("{}:{}", self.pid, self.started)
     }
 }
 
@@ -36,6 +42,7 @@ async fn inspect(pref: &Prefs) -> anyhow::Result<Option<Desktop>> {
     let output = tokio::process::Command::new("powershell.exe")
         .creation_flags(0x08000000)
         .env("SKIN_DESKTOP", pref.executable.trim())
+        .env("SKIN_PORT", pref.port.to_string())
         .env("SKIN_PROCESS", std::process::id().to_string())
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg([r#"
@@ -66,6 +73,7 @@ $cmd = $processes[0].CommandLine
     started = $app.StartTime.ToFileTimeUtc()
     fresh = ($app.StartTime -gt $skin.StartTime -and ((Get-Date) - $app.StartTime).TotalSeconds -lt 15)
     debugging = ($cmd -match '--remote-debugging-(port|pipe)')
+    usesPort = ($cmd -match ('(?:^|\s)--remote-debugging-port(?:=|\s+)' + $env:SKIN_PORT + '(?:\s|$)'))
 } | ConvertTo-Json -Compress
 "#].concat())
         .output()
@@ -84,6 +92,26 @@ $cmd = $processes[0].CommandLine
     Ok(Some(serde_json::from_slice(&output.stdout)?))
 }
 
+pub async fn tray_target(pref: &Prefs) -> anyhow::Result<Option<String>> {
+    Ok(inspect(pref).await?.map(|desktop| desktop.identity()))
+}
+
+pub async fn tray_launch(
+    state: &Store,
+    pref: &Prefs,
+    target: Option<&str>,
+    host: &mut Watcher,
+) -> anyhow::Result<()> {
+    match (inspect(pref).await?, target) {
+        (None, None) => launch(pref, &state.http).await,
+        (Some(desktop), Some(id)) if desktop.identity() == id => {
+            host.handled = Some(desktop.key());
+            reopen(state, pref, &desktop, false).await
+        }
+        _ => bail!("Codex 实例已变化，请重试"),
+    }
+}
+
 async fn reopen(
     state: &Store,
     pref: &Prefs,
@@ -98,7 +126,8 @@ async fn reopen(
         "接管设置已变化"
     );
     ensure!(
-        pref.port >= 1024 && TcpListener::bind((Ipv4Addr::LOCALHOST, pref.port)).is_ok(),
+        pref.port >= 1024
+            && (desktop.uses_port || TcpListener::bind((Ipv4Addr::LOCALHOST, pref.port)).is_ok()),
         "本机连接已被占用，请稍后重试"
     );
     let status = tokio::process::Command::new("powershell.exe")
@@ -128,6 +157,10 @@ if (!$app.WaitForExit(5000)) { exit 2 }
     ensure!(
         status.success(),
         "Codex 尚未退出，请从托盘退出后点击「启动原生 Codex」"
+    );
+    ensure!(
+        TcpListener::bind((Ipv4Addr::LOCALHOST, pref.port)).is_ok(),
+        "本机连接已被占用，请稍后重试"
     );
     let mut next = pref.clone();
     next.executable = desktop.path.to_string_lossy().into_owned();

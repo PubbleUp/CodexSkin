@@ -7,6 +7,61 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 
+#[tokio::test]
+async fn cached_chat_client_reconnects_after_skin_restart() -> Result<()> {
+    let upstream = serve(Router::new().route("/v1/responses", post(|| async { "ok" }))).await?;
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    let original = format!("model_provider = \"relay\"\n[model_providers.relay]\nbase_url = \"{upstream}/v1\"\n");
+    fs::write(&file, &original)?;
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build()?;
+    let mut cached = None;
+    for _ in 0..2 {
+        let (route, socket) = Route::bind(dir, &file, true)?;
+        let listener = tokio::net::TcpListener::from_std(socket)?;
+        let service = Config { base_url: upstream.clone(), ..Default::default() }.service("fixture")?;
+        let target = Arc::new(Mutex::new(Some(Arc::new(service))));
+        let router = proxy::router(&route, http.clone(), target, proxy::Monitor::default());
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let (url, token) = cached.get_or_insert_with(|| (
+            format!("{}/responses", route.local), route.local_token().unwrap().to_owned()
+        ));
+        let response = http.post(url.as_str()).header(route::ACTOR, token.as_str())
+            .header("connection","close").send().await?.error_for_status()?;
+        assert_eq!(response.text().await?, "ok");
+        Route::recover(dir, &file)?;
+        assert_eq!(fs::read_to_string(&file)?, original);
+        task.abort();
+        let _ = task.await;
+    }
+    Route::forget(dir)?;
+    let (fresh, _) = Route::bind(dir, &file, true)?;
+    assert_ne!(fresh.local_token(), Some(cached.unwrap().1.as_str()));
+    Ok(())
+}
+
+#[test]
+fn restart_respects_port_conflicts_and_provider_changes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    let config = "model_provider = \"relay\"\n[model_providers.relay]\nbase_url = \"https://one.test/v1\"\n";
+    fs::write(&file, config)?;
+    let (first, occupied) = Route::bind(dir, &file, true)?;
+    Route::recover(dir, &file)?;
+    let (second, listener) = Route::bind(dir, &file, true)?;
+    assert_ne!(occupied.local_addr()?, listener.local_addr()?);
+    assert_ne!(first.local_token(), second.local_token());
+    drop(listener);
+    Route::recover(dir, &file)?;
+    fs::write(&file, config.replace("one.test", "two.test"))?;
+    let (third, _) = Route::bind(dir, &file, true)?;
+    assert_ne!(second.local_token(), third.local_token());
+    assert_eq!(third.original.as_deref(), Some("https://two.test/v1"));
+    Ok(())
+}
+
 #[test]
 fn api_relay_selection_roundtrip() -> Result<()> {
     let temp = tempfile::tempdir()?;

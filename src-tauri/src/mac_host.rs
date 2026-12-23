@@ -239,25 +239,57 @@ async fn launch(exe: &Path, port: u16, http: &reqwest::Client) -> anyhow::Result
     .context("启动后尚未找到 Codex 窗口，请重新打开 Codex")
 }
 
+pub async fn tray_target(_: &Prefs) -> anyhow::Result<Option<String>> {
+    Ok(running()?.map(|app| app.processIdentifier().to_string()))
+}
+
+pub async fn tray_launch(
+    state: &Store,
+    pref: &Prefs,
+    target: Option<&str>,
+    host: &mut Watcher,
+) -> anyhow::Result<()> {
+    match target {
+        Some(pid) => restart(state, pref, pid.parse()?, Restart::Tray, host).await,
+        None => {
+            ensure!(running()?.is_none(), "Codex 已启动，请重新确认");
+            connect(&state.http, pref).await
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum Restart {
+    Automatic,
+    Takeover,
+    Tray,
+}
+
 async fn restart(
     state: &Store,
     pref: &Prefs,
     pid: i32,
-    automatic: bool,
+    mode: Restart,
     host: &mut Watcher,
 ) -> anyhow::Result<()> {
     let instance = inspect(pref)?.context("Codex 已退出")?;
     ensure!(
-        instance.app.processIdentifier() == pid && instance.port.is_none(),
+        instance.app.processIdentifier() == pid
+            && (instance.port.is_none() || mode == Restart::Tray),
         "Codex 实例已变化，请重试"
     );
+    let automatic = mode == Restart::Automatic;
     if automatic {
         ensure!(
             !active().context("无法判断会话活动，请手动接管")?,
             "近期有会话活动，等待空闲后自动重启"
         );
     }
-    available(pref.port)?;
+    // The instance being restarted may still hold its own connection port.
+    // launch() checks it again after the application has exited.
+    if instance.port != Some(pref.port) {
+        available(pref.port)?;
+    }
     {
         let current = state.prefs.lock().unwrap();
         ensure!(
@@ -303,7 +335,7 @@ pub async fn start(
             monitor.host.restart_pid == Some(pid),
             "Codex 实例已变化，请重新检查连接"
         );
-        restart(state, &pref, pid, false, &mut monitor.host).await?;
+        restart(state, &pref, pid, Restart::Takeover, &mut monitor.host).await?;
     } else if monitor.host.restart_pid.is_some() {
         // A pending or declined manual confirmation must not race the background restart.
         monitor.host.manual_pid = monitor.host.restart_pid;
@@ -339,7 +371,7 @@ pub async fn poll(
             report["error"] = json!(message);
             return report;
         }
-        restart(state, &pref, pid, true, host).await
+        restart(state, &pref, pid, Restart::Automatic, host).await
     } else if startup && pref.launch_host {
         connect(&state.http, &pref).await
     } else {
@@ -480,9 +512,9 @@ mod tests {
             ),
             (
                 r#"[{"type":"page","url":"app://-/index.html?initialRoute=/avatar-overlay"}]"#,
-                Some("打开 Codex 窗口"),
+                Some("检查 Codex 窗口"),
             ),
-            ("not json", Some("已被占用")),
+            ("not json", Some("本机连接暂不可用")),
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             let pref = Prefs {
