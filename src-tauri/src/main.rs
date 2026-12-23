@@ -270,7 +270,7 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     let base = themes
         .parent()
         .and_then(|p| p.parent())
-        .context("请选择 Codex++ 的 dream-skin/themes")?;
+        .context("请选择 dream-skin/themes 目录")?;
     ensure!(
         themes.canonicalize()? != dir.join("dream-skin/themes").canonicalize()?,
         "不能导入自身主题库"

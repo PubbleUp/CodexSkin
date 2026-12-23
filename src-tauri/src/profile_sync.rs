@@ -65,10 +65,10 @@ fn sync_file(
     snapshot: &Path,
     profile: Option<&LocalProfile>,
 ) -> anyhow::Result<&'static str> {
-    ensure!(path.is_file(), "未找到 Codex++ 设置，已保留本地资料");
+    ensure!(path.is_file(), "未找到虚拟账号配置，已保留本地资料");
     ensure!(
         !path.is_symlink() && path.extension().is_some_and(|s| s == "json"),
-        "Codex++ 设置路径无效"
+        "虚拟账号配置路径无效"
     );
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -76,14 +76,14 @@ fn sync_file(
         .read(true)
         .write(true)
         .open(path.with_extension("json.lock"))?;
-    lock.try_lock().context("Codex++ 正在保存，稍后自动重试")?;
+    lock.try_lock().context("正在保存虚拟账号配置，稍后自动重试")?;
     let mut config: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let data = config.as_object_mut().context("Codex++ 设置格式不正确")?;
+    let data = config.as_object_mut().context("虚拟账号配置格式不正确")?;
     ensure!(
         data.contains_key("chatgptCompatEnabled")
             || KEYS.iter().any(|k| data.contains_key(*k))
             || snapshot.exists(),
-        "未找到兼容的 Codex++ 资料设置"
+        "未找到兼容的虚拟账号资料设置"
     );
     ensure!(
         KEYS.iter()
@@ -98,7 +98,7 @@ fn sync_file(
     };
     let mut previous = current.clone();
     if let Some(old) = &prior {
-        ensure!(old.path == path, "Codex++ 配置路径已变化，暂停同步");
+        ensure!(old.path == path, "虚拟账号配置路径已变化，暂停同步");
         for i in 0..KEYS.len() {
             if current[i] == old.applied[i] {
                 previous[i] = old.previous[i].clone()
@@ -134,12 +134,12 @@ fn sync_file(
         if prior.is_some() {
             fs::remove_file(snapshot)?;
         }
-        return Ok("已恢复 Codex++ 资料");
+        return Ok("已恢复虚拟账号的原资料");
     }
     Ok(if config["chatgptCompatEnabled"] == true {
-        "资料已同步到 Codex++ 配置，运行中的服务可能需要重启后读取"
+        "资料已同步到虚拟账号配置，可能需要重启服务才能生效"
     } else {
-        "资料已同步到 Codex++ 配置，虚拟账号未启用"
+        "资料已同步到本机配置，虚拟账号未启用"
     })
 }
 

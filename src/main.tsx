@@ -3258,7 +3258,7 @@ function ChatLayoutEditor({
       <small>范围 320–7680 px，回车或移开焦点后自动保存。</small>
       <div className="ext-note">
         <Info />
-        <small>可独立于皮肤使用。开启后，宽度设置优先于 Codex++。</small>
+        <small>可独立于皮肤使用。开启后，优先使用这里设置的宽度。</small>
       </div>
     </section>
   );
@@ -3419,11 +3419,11 @@ function ProfileEditor({
       </div>
       <div className="profile-sync">
         <div>
-          <strong>同步到 Codex++</strong>
-          <small>同步以上资料和头像。关闭同步或退出时恢复原资料。</small>
+          <strong>同步到虚拟账号</strong>
+          <small>将资料和头像写入本机的虚拟账号配置。关闭同步或退出时恢复原资料。</small>
         </div>
         <Toggle
-          label="同步到 Codex++"
+          label="同步到虚拟账号"
           on={!!draft.sync_plus}
           set={(sync_plus) => change({ sync_plus })}
         />
