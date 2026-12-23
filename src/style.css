@@ -887,11 +887,30 @@ main.editor-page {
 }
 .preview footer {
   display: flex;
+  position: relative;
   justify-content: space-between;
   align-items: center;
   margin-top: auto;
   border: 1px solid;
   padding: 18px 9px;
+}
+.preview-overlay {
+  position: absolute;
+  inset: auto 0 calc(100% + 5px);
+  z-index: 3;
+  padding: 5px;
+  border: 1px solid;
+  overflow: hidden;
+}
+.preview-overlay > div {
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.preview-overlay > .selected {
+  background: var(--overlay-selected);
+}
+.preview-overlay > div:not(:first-child):hover {
+  background: var(--overlay-hover);
 }
 .preview footer svg {
   border-radius: 50%;

@@ -312,12 +312,27 @@
         hidden.delete(el);
       }
     for (const el of hide) {
-      el.setAttribute("data-cskin-profile-hidden", "");
+      if (!el.hasAttribute("data-cskin-profile-hidden")) el.setAttribute("data-cskin-profile-hidden", "");
       hidden.add(el);
     }
   }
-  const observer = new MutationObserver(() => {
-    if (!frame) frame = requestAnimationFrame(sync);
+  const relevant = selector + ',[role="menu"]';
+  const observer = new MutationObserver(records => {
+    if (frame) return;
+    for (const record of records) {
+      if (record.target.closest(relevant)) {
+        frame = requestAnimationFrame(sync);
+        return;
+      }
+      for (const list of [record.addedNodes, record.removedNodes]) {
+        for (const node of list) {
+          if (node.nodeType === 1 && (node.matches(relevant) || (node.firstElementChild && node.querySelector(relevant)))) {
+            frame = requestAnimationFrame(sync);
+            return;
+          }
+        }
+      }
+    }
   });
   observer.observe(document.body, {
     subtree: true,
@@ -338,8 +353,10 @@
   function beat() {
     clearTimeout(timer);
     timer = setTimeout(stop, lease);
-    if (!style.isConnected) document.head.append(style);
-    if (!frame) sync();
+    if (!style.isConnected) {
+      document.head.append(style);
+      if (!frame) sync();
+    }
     return true;
   }
   window.__cskinProfile = { revision, beat, stop };

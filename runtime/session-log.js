@@ -135,7 +135,7 @@
     render(Date.now());
   }
   function schedule() {
-    if (!frame) frame = requestAnimationFrame(sync);
+    if (!frame && !document.hidden) frame = requestAnimationFrame(sync);
   }
   function outside(e) {
     if (!panel.hidden && !e.composedPath().includes(host)) collapse();
@@ -151,16 +151,30 @@
   pill.onmousedown = e => e.preventDefault();
   pill.onclick = () => {
     if (!panel.hidden) return collapse();
+    const space = Math.max(0, pill.getBoundingClientRect().top - 60);
+    panel.style.setProperty('--space', space + 'px');
     panel.hidden = false;
     pill.setAttribute('aria-expanded','true');
-    panel.style.setProperty('--space', Math.max(0, pill.getBoundingClientRect().top - 60) + 'px');
     render(Date.now());
   };
   function receive(e) {
     if (e.source && e.source !== window) return;
     monitor.observe(e.data, Date.now());
+    if (monitor.sessions.size) scheduleTick();
   }
-  const changes = new MutationObserver(schedule);
+  const targets = "[data-thread-composer-backdrop],[data-thread-find-composer],[data-codex-composer-root],[data-app-action-sidebar-thread-active]";
+  const changes = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') return schedule();
+      for (const list of [record.addedNodes, record.removedNodes]) {
+        for (const node of list) {
+          if (node.nodeType !== 1 || node === host) continue;
+          if (node.matches(targets) || (node.firstElementChild && node.querySelector(targets))) return schedule();
+        }
+      }
+      if (current && !current.anchor.isConnected) return schedule();
+    }
+  });
   changes.observe(document.body, {subtree:true, childList:true, attributes:true,
     attributeFilter:['data-app-shell-active-page','data-app-action-sidebar-thread-active',
       'data-sidebar-archive-thread-id','data-app-action-sidebar-thread-id','data-composer-placement','hidden']});
@@ -168,13 +182,33 @@
   window.addEventListener('resize',schedule);
   window.addEventListener('keydown',escape,true);
   document.addEventListener('pointerdown',outside,true);
-  const tick = setInterval(() => {
-    const now = Date.now();
-    monitor.advance(now);
-    if (monitor.sessions.size) render(now);
-  }, 150);
+  let tick;
+  function scheduleTick() {
+    if (tick || document.hidden) return;
+    tick = setTimeout(() => {
+      tick = 0;
+      const now = Date.now();
+      monitor.advance(now);
+      if (document.hidden) return;
+      render(now);
+      for (const session of monitor.sessions.values()) {
+        if (session.active.size) return scheduleTick();
+      }
+    }, 150);
+  }
+  function visibility() {
+    if (document.hidden) {
+      clearTimeout(tick);
+      tick = 0;
+    } else {
+      schedule();
+      scheduleTick();
+    }
+  }
+  document.addEventListener('visibilitychange', visibility);
   function stop() {
-    clearInterval(tick);
+    clearTimeout(tick);
+    document.removeEventListener('visibilitychange', visibility);
     clearTimeout(expiry);
     cancelAnimationFrame(frame);
     changes.disconnect();
@@ -189,9 +223,12 @@
   function beat(nextStyle) {
     clearTimeout(expiry);
     expiry = setTimeout(stop, lease);
+    const changed = style !== nextStyle;
     style = nextStyle;
-    cancelAnimationFrame(frame);
-    sync();
+    if (!document.hidden && (frame || !current?.anchor.isConnected || changed)) {
+      cancelAnimationFrame(frame);
+      sync();
+    }
     const round = monitor.sessions.get(current?.thread)?.history.at(-1)?.round;
     if (current?.local && round && !round.model && !(round.lookups >= 3)) {
       round.lookups = (round.lookups || 0) + 1;

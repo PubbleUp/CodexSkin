@@ -167,6 +167,7 @@ const zones: Dict = {
   progress: "过程回复",
   command: "命令执行",
   composer: "输入框",
+  overlay: "输入框附框",
   code: "代码块",
 };
 const labels: Dict = {
@@ -223,6 +224,16 @@ function colorHex(c: string) {
       .map((v) => v.toString(16).padStart(2, "0"))
       .join("")
   );
+}
+function overlayFallbacks(c: Dict): Dict {
+  return {
+    Bg: c.panelAlt,
+    Text: c.text,
+    Muted: c.muted,
+    Border: c.line,
+    HoverBg: colorHex(`color-mix(in srgb,${c.accent} 9%,${c.panelAlt})`),
+    SelectedBg: colorHex(`color-mix(in srgb,${c.accent} 16%,${c.panelAlt})`),
+  };
 }
 const railFields = {
   Marker: "常态标记",
@@ -393,7 +404,7 @@ function transparency(theme: Dict, key: string): number {
   )
     return transparency(theme, "replyBg");
   if (key.endsWith("Border") && !theme.areas?.[key]) {
-    if (key === "railPreviewBorder") return 0;
+    if (key === "railPreviewBorder" || key === "overlayBorder") return 0;
     if (key === "progressBorder" && theme.areas?.replyBorder)
       return transparency(theme, "replyBorder");
     return key === "commandBorder" ? 84 : 82;
@@ -410,7 +421,7 @@ function transparency(theme: Dict, key: string): number {
     return Math.round(100 * (1 - parseInt(a, 16) / 255));
   }
   if (area) {
-    if (color || key === "railPreviewBg" || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
+    if (color || key === "overlayBg" || key === "railPreviewBg" || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
       return 0;
     if (key === "summaryBg") return 100;
     return transparency(
@@ -506,10 +517,14 @@ function Preview({
   theme: t,
   src,
   colors: c,
+  showOverlay,
+  toggleOverlay,
 }: {
   theme: Dict;
   src: string;
   colors: Dict;
+  showOverlay?: boolean;
+  toggleOverlay?: () => void;
 }) {
   const [focused, setFocused] = use(false);
   const w = t.wall || {},
@@ -562,6 +577,9 @@ function Preview({
       backdropFilter: `blur(${area[zone + "Blur"] ?? (progress ? 20 : 18)}px)`,
     };
   };
+  const overlay = overlayFallbacks(c);
+  const overlayPaint = (key: string) =>
+    paint(t, "overlay" + key, area["overlay" + key] || overlay[key]);
   const state = focused ? "composerFocus" : "composerBlur";
   const composerStyle = {
     ...surface("composer"),
@@ -679,6 +697,21 @@ function Preview({
             ))}
           </div>
           <footer style={composerStyle}>
+            {showOverlay && (
+              <div className="preview-overlay" style={{
+                color: area.overlayText || overlay.Text,
+                background: overlayPaint("Bg"),
+                borderColor: overlayPaint("Border"),
+                borderRadius: area.overlayRadius ?? 14,
+                backdropFilter: `blur(${area.overlayBlur ?? 24}px)`,
+                "--overlay-hover": overlayPaint("HoverBg"),
+                "--overlay-selected": overlayPaint("SelectedBg"),
+              } as React.CSSProperties}>
+                <div style={{ color: area.overlayMuted || overlay.Muted }}>添加</div>
+                <div className="selected">@ 文件和文件夹</div>
+                <div>$ 技能</div>
+              </div>
+            )}
             <button
               type="button"
               className="preview-focus"
@@ -690,6 +723,12 @@ function Preview({
               <RefreshCw />
               {focused ? "聚焦" : "失焦"}
             </button>
+            {toggleOverlay && (
+              <button type="button" className="preview-focus" aria-pressed={showOverlay}
+                aria-label="切换输入框附框预览" onClick={toggleOverlay}>
+                <Menu /> 附框
+              </button>
+            )}
             <ArrowUp size={19} style={{ background: c.accent }} />
           </footer>
         </article>
@@ -713,6 +752,7 @@ const zoneIcons: Record<string, typeof PanelLeft> = {
   progress: MessageSquare,
   command: SquareTerminal,
   composer: TextCursorInput,
+  overlay: Menu,
   code: SquareTerminal,
 };
 function EditorTools({
@@ -999,6 +1039,7 @@ function App() {
   }>({ theme: {}, src: "", palette: {} });
   const [comparing, compare] = use(false);
   const [destination, jump] = use<string>();
+  const [showOverlay, setShowOverlay] = use(false);
   const formRef = useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     if (!destination || tab !== 1 || page !== 2) return;
@@ -1101,6 +1142,8 @@ function App() {
             ...config.areas,
             progressRadius: 9,
             commandBlur: 4,
+            overlayRadius: 12,
+            overlayBlur: 8,
             commandSuccessText: "#18a456",
             commandFailureText: "#cc4433",
             summaryBg: "#224466",
@@ -1123,6 +1166,8 @@ function App() {
             replyBg: 63,
             progressBg: 32,
             commandBorder: 71,
+            overlayBg: 6,
+            overlayBorder: 25,
             menuSelectedBg: 100,
             composerFocusBg: 21,
             composerBlurBg: 68,
@@ -1267,6 +1312,7 @@ function App() {
   const area = draft.areas || {},
     photo = draft.companion || {};
   const railPalette = railFallbacks(colors);
+  const overlayPalette = overlayFallbacks(colors);
   useEffect(() => {
     document.documentElement.dataset.mode =
       p.appearance === "auto" ? (dark ? "dark" : "light") : p.appearance;
@@ -1997,6 +2043,8 @@ function App() {
                     className={page === 2 ? "editor-preview-viewport" : undefined}
                   >
                     <Preview
+                      showOverlay={page === 2 && showOverlay}
+                      toggleOverlay={page === 2 ? () => setShowOverlay(!showOverlay) : undefined}
                       theme={comparing ? originalView.theme : draft}
                       colors={comparing ? originalColors : colors}
                       src={comparing ? originalView.src : src}
@@ -2027,6 +2075,7 @@ function App() {
                     setColor={setBaseColor}
                     notify={toast}
                     jump={(key) => {
+                      setShowOverlay(key === "overlay");
                       section(1);
                       jump(key);
                     }}
@@ -2093,12 +2142,14 @@ function App() {
                             className="editor-zone"
                             key={k}
                             data-zone={k}
+                            onFocus={() => setShowOverlay(k === "overlay")}
                             tabIndex={-1}
                           >
                             <h4>{zones[k]}</h4>
                             {Object.entries(k === "rail" ? railFields : {
                               Bg: k === "composer" ? "通用背景" : "背景",
                               Text: "文字",
+                              ...(k === "overlay" ? { Muted: "次级文字" } : {}),
                               Border: k === "composer" ? "通用边框" : "边框",
                               ...(k === "command"
                                 ? {
@@ -2106,7 +2157,7 @@ function App() {
                                     FailureText: "失败文字",
                                   }
                                 : {}),
-                              ...(["sidebar", "nav", "menu"].includes(k)
+                              ...(["sidebar", "nav", "menu", "overlay"].includes(k)
                                 ? { HoverBg: "悬停", SelectedBg: "选中" }
                                 : {}),
                             }).map(([key, label]) => (
@@ -2118,13 +2169,15 @@ function App() {
                                   key.endsWith("Bg") ||
                                   (k === "rail" && key === "PreviewBorder") ||
                                   (key === "Border" &&
-                                    ["progress", "command"].includes(k))
+                                    ["progress", "command", "overlay"].includes(k))
                                     ? alphaControl(k + key, zones[k] + label)
                                     : undefined
                                 }
                                 fallback={
                                   k === "rail"
                                     ? railPalette[key]
+                                    : k === "overlay"
+                                    ? overlayPalette[key]
                                     : k === "progress" && area["reply" + key]
                                     ? area["reply" + key]
                                     : key.endsWith("Text") && key !== "Text"
@@ -2154,19 +2207,14 @@ function App() {
                                 }
                               />
                             ))}
-                            {["progress", "command"].includes(k) &&
+                            {["progress", "command", "overlay"].includes(k) &&
                               ["Radius", "Blur"].map((prop) => {
                                 const field = k + prop;
                                 const label =
                                   prop === "Radius" ? "圆角" : "模糊";
-                                const fallback =
-                                  prop === "Radius"
-                                    ? k === "progress"
-                                      ? 18
-                                      : 14
-                                    : k === "progress"
-                                      ? 20
-                                      : 18;
+                                const fallback = prop === "Radius"
+                                  ? (k === "progress" ? 18 : 14)
+                                  : ({ progress: 20, command: 18, overlay: 24 }[k] ?? 18);
                                 const set = (value?: number) =>
                                   edit({
                                     ...draft,
