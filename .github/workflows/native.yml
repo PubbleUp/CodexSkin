@@ -25,7 +25,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             cpu: x86_64
             label: x64
-          - host: macos-15
+          - host: macos-26
             target: aarch64-apple-darwin
             cpu: arm64
             label: arm64
