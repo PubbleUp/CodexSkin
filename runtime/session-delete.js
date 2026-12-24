@@ -1,18 +1,18 @@
-(lease = 22000, revision = '', shortcut = 'Delete', shortcutFromEvent) => {
-  if (!document.body || !document.head) return { ready: false, rows: 0 };
+(lease = 22000, revision = '', enabled = false) => {
+  if (!document.body || !document.head) return { ready: false };
   const previous = window.__cskinSessionDelete;
-  if (previous?.revision === revision) return previous.beat(shortcut);
+  if (previous?.revision === revision) return previous.beat(enabled);
   previous?.stop();
 
   const idAttr = 'data-app-action-sidebar-thread-id';
-  const hostAttr = 'data-app-action-sidebar-thread-host-id';
-  const archiveAttr = 'data-sidebar-archive-thread-id';
-  const disabledAttr = 'data-sidebar-thread-actions-disabled';
+  const projectAttr = 'data-app-action-sidebar-project-id';
+  const heading = '[data-app-action-sidebar-section-heading="Projects"]';
   const rowSelector = `[${idAttr}]`;
   const plus = '.codex-delete-button, [data-codex-plus-row-action="builtin:session-delete:rowAction:session-delete"]';
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-  const controls = new AbortController();
-  let native, loading, deadline, opening, noticeTimer, binding;
+  let native, loading, deadline, noticeTimer, controls, busy = false;
+  const menuId = 'cskin-delete-project-sessions';
+  const icon = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#e5484d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
 
   // Hide only sidebar delete actions, even when the native delete API is unavailable.
   const group = '.codex-session-actions';
@@ -25,29 +25,74 @@
       color:var(--color-text-primary, CanvasText); background:var(--color-surface-elevated-secondary, Canvas);
       box-shadow:var(--shadow-dropdown-overlay, 0 2px 10px #0003); border-radius:8px; pointer-events:none;
     }
+    [data-cskin-delete-item] {
+      display:flex!important; align-items:center!important; justify-content:flex-start!important;
+      box-sizing:border-box; align-self:stretch; text-align:start; cursor:pointer;
+      padding-inline-start:var(--cskin-delete-inset,6px)!important;
+      gap:var(--cskin-delete-gap,6px)!important;
+      color:var(--color-text-danger,light-dark(#b4232c,#ff8589))!important;
+    }
+    [data-cskin-delete-item] > svg {
+      flex:none; width:var(--cskin-delete-icon,16px); height:var(--cskin-delete-icon,16px);
+      color:inherit!important; stroke:currentColor!important;
+    }
+    [data-cskin-delete-item] > span { color:inherit!important; flex:0 0 auto; text-align:start }
+    [data-cskin-delete-item]:is(:hover,:focus-visible) {
+      background:color-mix(in srgb,currentColor 12%,transparent)!important; outline:none;
+    }
+    [data-cskin-delete-divider] {margin:4px;border-top:1px solid color-mix(in srgb,currentColor 13%,transparent)}
+    dialog[data-cskin-delete-confirm] {
+      color:var(--color-text-primary, CanvasText); background:var(--color-surface-elevated-secondary,Canvas);
+      width:min(400px,90vw);margin:auto;padding:22px;border:0;border-radius:16px;box-shadow:0 8px 48px #0004;
+      line-height:1.6;font-size:14px;overflow-wrap:anywhere;pointer-events:auto;
+    }
+    dialog[data-cskin-delete-confirm]::backdrop {background:#0006}
+    [data-cskin-delete-confirm] strong {display:block;font-size:17px;margin-bottom:10px}
+    [data-cskin-delete-confirm] footer {display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+    [data-cskin-delete-confirm] button {padding:6px 14px;border-radius:16px;cursor:pointer;background:color-mix(in srgb,currentColor 9%,transparent)}
+    [data-cskin-delete-confirm] button:last-child {background:#be3237;color:white}
   }`;
   const notice = document.createElement('div');
   notice.setAttribute('data-cskin-session-delete-notice', '');
   notice.setAttribute('role', 'status');
 
-  // Codex++ uses its own helper for local deletes. Use the host's dialog and
-  // capability check here so the host owns persistence, navigation and errors.
-  // Resolve the active Rspack module by its contract, not by a chunk hash or ID.
+  // Reuse the same project resolver, per-host manager and eligibility signal as Codex.
+  // Match module contracts instead of version-specific chunk IDs. Fail closed on changes.
   function findNativeAction(require) {
+    const api = {};
     for (const [id, factory] of Object.entries(require?.m || {})) {
       const source = String(factory);
-      if (!source.includes('DeleteThreadDialog') || !source.includes('setPending') || !source.includes('onRetry')) continue;
-      const exports = require(id);
-      for (const open of Object.values(exports)) {
-        if (typeof open !== 'function') continue;
-        const code = String(open);
-        if (!code.includes('DeleteThreadDialog') || !code.includes('returnFocusTo') || !code.includes('onRetry')) continue;
-        const binding = code.match(/\.every\(\s*[\w$]+\s*=>\s*[\w$]+\.get\(\s*([\w$]+)\s*,/)?.[1];
-        if (!binding) continue;
-        const exportName = [...source.matchAll(/([\w$]+)\s*:\s*(?:\(\)\s*=>\s*)?([\w$]+)\s*[,}]/g)]
-          .find(match => match[2] === binding && Object.hasOwn(exports, match[1]))?.[1];
-        if (exportName && exports[exportName]) return { open, available: exports[exportName] };
+      if (source.includes('pendingRemoteProjectPathHostIds') && source.includes('threadProjectAssignments')) {
+        const exports = require(id);
+        api.group = Object.values(exports).find(fn => typeof fn === 'function' &&
+          String(fn).includes('pendingRemoteProjectPathHostIds') && String(fn).includes('threadProjectAssignments'));
+        // The sidebar's filtered groups exclude removed and hidden project roots.
+        const selector = source.match(/([\w$]+)=[\w$]+\.\w+\([^()]+,\(\{get:\w+\}\)=>\{let\{pendingRemoteProjectPathHostIds:/);
+        if (selector) {
+          const name = [...source.matchAll(/([\w$]+):\(\)=>\s*([\w$]+)[,}]/g)]
+            .find(match => match[2] === selector[1])?.[1];
+          if (name) api.sidebar = exports[name];
+        }
+      } else if (source.includes('AppServerManager RPC is unavailable for hostId:') &&
+                 source.includes('.forHost(') && source.includes('return ') && source.includes('.rpc')) {
+        // The connection initializer shares the error string. Calling it remounts Codex.
+        // Only accept a two-argument accessor that returns an existing host client.
+        const accessor = Object.values(require(id)).find(fn => {
+          if (typeof fn !== 'function' || fn.length !== 2) return false;
+          const code = String(fn);
+          return /return\s+[\w$]+\.forHost\([\w$]+\)/.test(code) &&
+            /return\s+[\w$]+\.rpc\b/.test(code) &&
+            code.includes('AppServerManager RPC is unavailable for hostId:') &&
+            !code.includes('appServerManagers');
+        });
+        if (accessor) api.manager = accessor;
+      } else if (source.includes('DeleteThreadDialog') && source.includes('setPending') && source.includes('onRetry')) {
+        const binding = source.match(/\.every\(\s*[\w$]+\s*=>\s*[\w$]+\.get\(\s*([\w$]+)\s*,/)?.[1];
+        const exported = [...source.matchAll(/([\w$]+)\s*:\s*(?:\(\)\s*=>\s*)?([\w$]+)\s*[,}]/g)]
+          .find(match => match[2] === binding)?.[1];
+        if (exported) api.available = require(id)[exported];
       }
+      if (api.group && api.sidebar && api.manager && api.available) return api;
     }
   }
 
@@ -67,22 +112,6 @@
     }
   }
 
-  function refFrom(row) {
-    if (!row?.isConnected || row.matches('[aria-disabled="true"]') || row.getAttribute(disabledAttr) === 'true') return;
-    const hostId = row.getAttribute(hostAttr)?.trim();
-    if (!hostId) return;
-    const raw = row.getAttribute(idAttr) || '';
-    const pending = raw.match(/^(?:(.+):)?client-new-thread:/);
-    const split = raw.lastIndexOf(':');
-    const keyId = raw.slice(split + 1);
-    const nativeId = row.getAttribute(archiveAttr);
-    if (pending && (!uuid.test(nativeId || '') || (pending[1] && pending[1] !== hostId))) return;
-    if (!pending && split >= 0 && uuid.test(keyId) && raw.slice(0, split) !== hostId) return;
-    if (nativeId && (!uuid.test(nativeId) || (!pending && uuid.test(keyId) && keyId.toLowerCase() !== nativeId.toLowerCase()))) return;
-    const threadId = nativeId || keyId;
-    if (uuid.test(threadId)) return { hostId, threadId };
-  }
-
   function scopeFrom(row) {
     const key = Object.getOwnPropertyNames(row).find(key => key.startsWith('__reactFiber$'));
     const isScope = value => value?.scope?.__scopeBrand === 'AppScope' && typeof value.get === 'function' && typeof value.resolve === 'function';
@@ -97,14 +126,6 @@
         for (const candidate of [value, value?.[0], value?.current]) if (isScope(candidate)) return candidate;
       }
     }
-  }
-
-  function eligible(row) {
-    if (!native) return;
-    const ref = refFrom(row);
-    if (!ref) return;
-    const scope = scopeFrom(row);
-    try { if (scope?.get(native.available, ref) === true) return { scope, ref }; } catch {}
   }
 
   // Codex++ also constrains title width on hover/focus via this attribute.
@@ -151,118 +172,376 @@
   changes.observe(document.body, { subtree: true, childList: true, attributes: true,
     attributeFilter: [idAttr, plusRow, 'data-codex-plus-row-action'] });
 
-  function report(message = '暂时无法打开删除确认，请重新选择会话后再试。') {
+  function report(message) {
     notice.textContent = message;
     if (!notice.isConnected) document.body.append(notice);
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => notice.remove(), 4200);
   }
 
-  async function activate(row, chosen) {
-    opening = true;
-    try {
-      await native.open(chosen.scope, [chosen.ref], { returnFocusTo: row.querySelector('a[href]') || row });
-    } catch {
-      if (!controls.signal.aborted && binding) report();
-    } finally {
-      opening = false;
+  const hostOf = project => project.projectKind === 'local' ? 'local' : project.hostId;
+  const keyOf = (host, id) => JSON.stringify([host, id]);
+  const projectKey = project => keyOf(hostOf(project), project.projectId);
+  function groups(scope, items) {
+    const result = native.group(scope.get, items);
+    if (!result.hasLoadedWorkspaceRootOptions || result.isWorkspaceRootOptionsLoading ||
+        result.pendingRemoteProjectPathHostIds?.length || !Array.isArray(result.groups)) throw Error();
+    const seen = new Set();
+    for (const group of result.groups) {
+      if (!group.projectId || !hostOf(group) || !['local', 'remote'].includes(group.projectKind) ||
+          !Array.isArray(group.threadKeys) || seen.has(projectKey(group))) throw Error();
+      seen.add(projectKey(group));
     }
+    return result.groups;
   }
 
-  // Codex can move focus to the conversation or composer after a row click.
-  // Follow only that explicit click through navigation, never hover or selection alone.
-  let cancelFocus;
-  function keepRowFocus(event) {
-    cancelFocus?.();
-    const target = event.target;
-    if (!binding || !event.isTrusted || event.button !== 0 || event.detail !== 1 ||
-        event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || !(target instanceof Element)) return;
-    const row = target.closest(rowSelector);
-    if (!row || target.isContentEditable || target.closest('button, input, textarea, select, [role="textbox"], [role="menu"], dialog, [role="dialog"], .codex-session-actions')) return;
-    const control = target.closest('[role="button"], a, [tabindex]');
-    if (control && control !== row && !control.matches('[data-interactive-row-link]')) return;
-    const ref = refFrom(row);
-    if (!ref) return;
-    const pending = new AbortController();
-    const options = { capture: true, signal: pending.signal };
-    const timer = setTimeout(cancel, 700);
-    function cancel() {
-      clearTimeout(timer);
-      pending.abort();
-      cancelFocus = undefined;
-    }
-    function restoreFocus() {
-      if (pending.signal.aborted) return;
-      const active = document.activeElement;
-      if (active === row || (active?.matches('[data-interactive-row-link]') && row.contains(active))) return;
-      if (active !== document.body && !active?.matches('[role="region"], [data-composer-markdown], [data-codex-composer], main')) return;
-      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="menu"][data-state="open"]')) return;
-      const same = el => {
-        const now = refFrom(el);
-        return now?.threadId === ref.threadId && now.hostId === ref.hostId;
-      };
-      const current = same(row) ? row : [...document.querySelectorAll(rowSelector)].find(same);
-      if (current && !current.querySelector('input, textarea, [contenteditable="true"]')) {
-        current.focus({ preventScroll: true });
+  // Page through both inventories. Never infer ownership from a visible row or a path prefix.
+  async function list(manager, archived, signal, attachedToThreadId) {
+    const threads = [], cursors = new Set();
+    let cursor = null;
+    do {
+      signal.throwIfAborted();
+      if (cursors.has(cursor)) throw Error();
+      cursors.add(cursor);
+      const page = await manager.sendRequest('thread/list', {
+        archived, cursor, limit: 100, useStateDbOnly: true,
+        ...(attachedToThreadId ? { attachedToThreadId } : { modelProviders: [], currentAccountOnly: true }),
+      });
+      if (!Array.isArray(page.data) || (page.nextCursor !== null &&
+          (typeof page.nextCursor !== 'string' || !page.nextCursor))) throw Error();
+      threads.push(...page.data);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return threads;
+  }
+
+  function task(hostId, thread) {
+    return { key: keyOf(hostId, thread.id), conversationId: thread.id, hostId,
+      cwd: thread.cwd, workspaceKind: thread.workspaceKind, summary: thread };
+  }
+  function assign(scope, items) {
+    const owners = new Map();
+    for (const group of groups(scope, items)) {
+      for (const key of group.threadKeys) {
+        if (owners.has(key)) throw Error();
+        owners.set(key, projectKey(group));
       }
     }
-    cancelFocus = cancel;
-    for (const type of ['pointerdown', 'keydown', 'beforeinput', 'compositionstart', 'contextmenu']) window.addEventListener(type, cancel, options);
-    window.addEventListener('blur', cancel, { signal: pending.signal });
-    window.addEventListener('focusin', () => requestAnimationFrame(restoreFocus), options);
-    requestAnimationFrame(restoreFocus);
+    return owners;
   }
-  window.addEventListener('click', keepRowFocus, { capture: true, signal: controls.signal });
+  function idle(thread) {
+    return !thread.ephemeral && Number.isFinite(thread.updatedAt) &&
+      ['idle', 'notLoaded', 'systemError'].includes(thread.status?.type) &&
+      !thread.status.activeFlags?.length;
+  }
+  async function pending(manager) {
+    return new Set((await manager.getWorkInProgress()).map(item => item.conversationId));
+  }
+  function allowed(scope, hostId, threadId) {
+    return scope.get(native.available, { hostId, threadId }) === true;
+  }
 
-  function onKey(event) {
-    const target = event.target;
-    if (!event.isTrusted || event.defaultPrevented || !(target instanceof Element) || target !== document.activeElement) return;
-    const row = target.closest(rowSelector);
-    if (!row || (target !== row && !target.matches('[data-interactive-row-link]')) || target.isContentEditable ||
-        target.closest('input, textarea, select, [role="textbox"], [role="dialog"], dialog')) return;
-    if (shortcutFromEvent(event) !== binding) return;
-    const chosen = eligible(row);
-    if (!chosen) {
-      if (!event.repeat) report(native ? 'Codex 暂不支持删除这条会话。' : '正在等待 Codex 加载删除功能，请稍后重试。');
+  function projectsFor(scope) {
+    const projects = groups(scope, []);
+    const visible = scope.get(native.sidebar);
+    if (!visible?.hasLoadedWorkspaceRootOptions || visible.isWorkspaceRootOptionsLoading) throw Error();
+    const ids = new Set(visible.groups.map(projectKey));
+    const selected = projects.filter(p => ids.has(projectKey(p)));
+    if (selected.length !== ids.size) throw Error();
+    return selected;
+  }
+
+  async function inventory(scope, projectId, signal) {
+    const projects = projectsFor(scope).filter(p => projectId === null || p.projectId === projectId);
+    if (projectId !== null && projects.length !== 1) throw Error();
+    const targets = new Set(projects.map(projectKey));
+    const hosts = new Map(), rows = new Map();
+    for (const hostId of new Set(projects.map(hostOf))) {
+      const manager = native.manager(scope, hostId);
+      if (await manager.getHostId() !== hostId) throw Error();
+      for (const archived of [false, true]) {
+        for (const thread of await list(manager, archived, signal)) {
+          if (!uuid.test(thread.id)) throw Error();
+          const item = task(hostId, thread);
+          if (rows.has(item.key)) throw Error();
+          rows.set(item.key, { item, manager, thread, archived, hostId });
+        }
+      }
+      hosts.set(hostId, await pending(manager));
+    }
+    const owners = assign(scope, Array.from(rows.values(), row => row.item));
+    let skipped = 0;
+    const selected = [];
+    for (const row of rows.values()) {
+      const { item, thread, hostId } = row;
+      const owner = owners.get(item.key);
+      if (!targets.has(owner)) continue;
+      if (thread.attachedToThreadId || thread.listingScope === 'forkSource' || thread.source?.subAgent) continue;
+      if (!idle(thread) || hosts.get(hostId).has(thread.id) || !allowed(scope, hostId, thread.id)) {
+        skipped++;
+        continue;
+      }
+      selected.push({ ...row, owner });
+    }
+    const label = projectId === null ? '全部 ' + projects.length + ' 个项目' :
+      '项目「' + (projects[0].label || projects[0].path || projectId) + '」';
+    return { label, selected, skipped };
+  }
+
+  // The native delete also removes side chats and subagents. Protect active descendants.
+  async function recheck(scope, row, signal) {
+    const { hostId, manager, thread, owner } = row;
+    if (await manager.getHostId() !== hostId) return false;
+    const family = new Map([[thread.id, thread]]);
+    for (const member of family.values()) {
+      signal.throwIfAborted();
+      const snapshot = await manager.discoverSubagentDescendantSnapshot(member.id, { reconcile: false });
+      if (!snapshot.isComplete || !snapshot.descendantThreads.every(idle)) return false;
+      for (const archived of [false, true]) {
+        for (const child of await list(manager, archived, signal, member.id)) {
+          if (!uuid.test(child.id) || family.has(child.id) || !idle(child) ||
+              (child.attachedToThreadId ?? child.forkedFromId) !== member.id) return false;
+          family.set(child.id, child);
+        }
+      }
+    }
+    const active = await pending(manager);
+    if ([...family.keys()].some(id => active.has(id))) return false;
+    for (const child of family.values()) {
+      if (child === thread) continue;
+      signal.throwIfAborted();
+      const { thread: fresh } = await manager.sendRequest('thread/read', { threadId: child.id, includeTurns: false });
+      if (fresh.id !== child.id || !idle(fresh) || fresh.updatedAt !== child.updatedAt) return false;
+    }
+    const { thread: current } = await manager.sendRequest('thread/read', { threadId: thread.id, includeTurns: false });
+    if (current.id !== thread.id || current.updatedAt !== thread.updatedAt || !idle(current)) return false;
+    const item = task(hostId, current);
+    return projectsFor(scope).some(p => projectKey(p) === owner) &&
+      assign(scope, [item]).get(item.key) === owner && allowed(scope, hostId, current.id);
+  }
+
+  function confirmBatch({ label, selected, skipped }, signal) {
+    const count = selected.length;
+    const archived = selected.filter(row => row.archived).length;
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('data-cskin-delete-confirm', '');
+    dialog.setAttribute('aria-label', '删除会话');
+    const title = document.createElement('strong');
+    title.textContent = '永久删除 ' + count + ' 条会话？';
+    const detail = document.createElement('p');
+    detail.textContent = label + '，包含已归档 ' + archived + ' 条。已跳过运行中、等待操作或不可删除的会话 ' + skipped + ' 条。';
+    const footer = document.createElement('footer');
+    const cancel = document.createElement('button'), confirm = document.createElement('button');
+    cancel.textContent = '取消';
+    cancel.autofocus = true;
+    confirm.textContent = '永久删除';
+    footer.append(cancel, confirm);
+    dialog.append(title, detail, '相关子会话和附属聊天也会删除，此操作无法撤销。项目和文件将保留。', footer);
+    document.body.append(dialog);
+    return new Promise(resolve => {
+      const abort = () => dialog.close();
+      signal.addEventListener('abort', abort, { once: true });
+      cancel.onclick = abort;
+      confirm.onclick = () => dialog.close('delete');
+      dialog.onclose = () => {
+        signal.removeEventListener('abort', abort);
+        dialog.remove();
+        resolve(!signal.aborted && dialog.returnValue === 'delete');
+      };
+      dialog.showModal();
+    });
+  }
+
+  async function activate({ scope, projectId, signal }) {
+    if (busy || signal.aborted) return;
+    if (!scope || !native) return report('暂时无法读取项目会话，请稍后重试。');
+    busy = true;
+    try {
+      report('正在统计项目会话…');
+      const batch = await inventory(scope, projectId, signal);
+      signal.throwIfAborted();
+      const { selected } = batch;
+      let { skipped } = batch;
+      if (!selected.length) return report('没有可删除的会话。已跳过 ' + skipped + ' 条。');
+      notice.remove();
+      if (!await confirmBatch(batch, signal)) return;
+      let deleted = 0, failed = 0;
+      const refresh = new Set();
+      for (const [index, row] of selected.entries()) {
+        if (signal.aborted) break;
+        report('正在删除会话 ' + (index + 1) + ' / ' + selected.length);
+        try {
+          if (!await recheck(scope, row, signal)) { skipped++; continue; }
+          signal.throwIfAborted();
+          refresh.add(row.manager);
+          await row.manager.deleteConversation(row.thread.id);
+          deleted++;
+        } catch {
+          failed++;
+        }
+      }
+      const updated = await Promise.allSettled([...refresh].map(async m => m.refreshRecentConversations({ afterCurrent: true })));
+      if (!signal.aborted) report('已删除 ' + deleted + ' 条，跳过 ' + skipped + ' 条，失败 ' + failed + ' 条。' +
+        (updated.some(result => result.status === 'rejected') ? '请刷新侧栏。' : ''));
+    } catch {
+      if (!signal.aborted) report('无法确认完整的项目会话列表，已取消删除。');
+    } finally {
+      busy = false;
+    }
+  }
+
+  let context, timer, original, wrapped;
+  const additions = new Set();
+  const watchMenu = new MutationObserver(() => {
+    if (!context) return;
+    for (const menu of document.querySelectorAll('[role="menu"]:not([data-state="closed"])')) {
+      if (context.existing.has(menu) || menu.querySelector('[data-cskin-delete-item]')) continue;
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      const last = items.at(-1);
+      if (!last || !items.some(item => context.projectId === null
+        ? /折叠所有项目|Collapse all projects|整理侧边栏|Organize sidebar/i.test(item.textContent)
+        : /移除项目|Remove project/i.test(item.textContent))) continue;
+      const target = takeContext();
+      const divider = document.createElement('div');
+      divider.setAttribute('role', 'separator');
+      divider.setAttribute('data-cskin-delete-divider', '');
+      const button = document.createElement('div');
+      button.setAttribute('role', 'menuitem');
+      button.setAttribute('data-cskin-delete-item', '');
+      button.tabIndex = 0;
+      button.className = last.className;
+      button.innerHTML = icon + '<span>删除会话</span>';
+      // Match the native icon and text columns even when a skin centers bare menu items.
+      const rowBox = last.getBoundingClientRect();
+      const zoom = rowBox.width / last.offsetWidth;
+      if (zoom > 0 && Number.isFinite(zoom)) {
+        const height = rowBox.height / zoom;
+        button.style.setProperty('height', height + 'px', 'important');
+        button.style.setProperty('min-height', height + 'px', 'important');
+        button.style.setProperty('padding-block', '0', 'important');
+        const glyph = last.querySelector('svg, img')?.getBoundingClientRect();
+        if (glyph?.width) {
+          const rtl = getComputedStyle(last).direction === 'rtl';
+          const inset = rtl ? rowBox.right - glyph.right : glyph.left - rowBox.left;
+          button.style.setProperty('--cskin-delete-inset', inset / zoom + 'px');
+          button.style.setProperty('--cskin-delete-icon', glyph.width / zoom + 'px');
+          const walker = document.createTreeWalker(last, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!node.textContent.trim() || node.parentElement.closest('svg')) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const label = range.getBoundingClientRect();
+            if (!label.width) continue;
+            const gap = (rtl ? glyph.left - label.right : label.left - glyph.right) / zoom;
+            if (gap >= 0 && gap < 24) button.style.setProperty('--cskin-delete-gap', gap + 'px');
+            button.lastElementChild.style.font = getComputedStyle(node.parentElement).font;
+            break;
+          }
+        }
+      }
+      button.onpointermove = () => button.focus({ preventScroll: true });
+      button.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          button.click();
+        }
+      };
+      button.onclick = event => {
+        event.stopPropagation();
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        clearItems();
+        void activate(target);
+      };
+      last.after(divider, button);
+      additions.add(button);
+      additions.add(divider);
       return;
     }
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!event.repeat && !opening) void activate(row, chosen);
+  });
+
+  function clearItems() {
+    for (const node of additions) node.remove();
+    additions.clear();
+  }
+  function takeContext() {
+    const target = context;
+    clearTimeout(timer);
+    watchMenu.disconnect();
+    context = null;
+    return target;
+  }
+  function onContext(event) {
+    takeContext();
+    clearItems();
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest(rowSelector + ',[role="menu"]')) return;
+    const project = target.closest('[' + projectAttr + ']');
+    const anchor = project || target.closest(heading);
+    if (!anchor || (!project && target.closest('[data-sidebar-project-container-id]'))) return;
+    const projectId = project ? project.getAttribute(projectAttr) : null;
+    if (project && !projectId) return;
+    context = { scope: scopeFrom(anchor), projectId, signal: controls.signal,
+      existing: new Set(document.querySelectorAll('[role="menu"]:not([data-state="closed"])')) };
+    watchMenu.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] });
+    timer = setTimeout(takeContext, 1800);
+  }
+  function installNativeMenu() {
+    const show = window.showNativeContextMenu;
+    if (typeof show !== 'function' || show === wrapped) return;
+    original = show;
+    wrapped = async function showProjects(items, ...args) {
+      const matches = wrapped === showProjects && context && Array.isArray(items) && items.some(item => context.projectId === null
+        ? ['collapse-all-projects', 'projects-filter-by'].includes(item.id)
+        : item.id === 'remove-project');
+      if (!matches) return show.call(this, items, ...args);
+      const target = takeContext();
+      const result = await show.call(this, [...items, { type: 'separator', id: menuId + '-line', label: '' },
+        { id: menuId, label: '删除会话', enabled: true, icon: 'data:image/svg+xml,' + encodeURIComponent(icon) }], ...args);
+      if (result?.id !== menuId) return result;
+      void activate(target);
+      return { id: null };
+    };
+    window.showNativeContextMenu = wrapped;
   }
 
+  function disable() {
+    controls?.abort();
+    controls = null;
+    takeContext();
+    clearItems();
+    if (wrapped && window.showNativeContextMenu === wrapped) window.showNativeContextMenu = original;
+    original = wrapped = null;
+    notice.remove();
+  }
   function stop() {
-    cancelFocus?.();
-    controls.abort();
+    disable();
     clearTimeout(deadline);
     clearTimeout(noticeTimer);
     changes.disconnect();
     suppressed.forEach(restore);
     style.remove();
     refreshGroups();
-    notice.remove();
     delete window.__cskinSessionDelete;
   }
 
-  function beat(next = binding) {
+  function beat(next = !!controls) {
     clearTimeout(deadline);
     deadline = setTimeout(stop, lease);
     if (!style.isConnected) protectSidebar();
-    if (next !== binding) {
-      cancelFocus?.();
-      binding = next;
-      if (binding) window.addEventListener('keydown', onKey, { capture: true, signal: controls.signal });
-      else {
-        window.removeEventListener('keydown', onKey, true);
-        notice.remove();
-      }
+    if (next !== true) {
+      if (controls) disable();
+      return { ready: false };
     }
-    if (!binding) return { ready: false, rows: 0 };
+    if (!controls) {
+      controls = new AbortController();
+      window.addEventListener('contextmenu', onContext, { capture: true, signal: controls.signal });
+    }
+    installNativeMenu();
     if (!native) void discover();
-    const rows = native ? [...document.querySelectorAll(rowSelector)].filter(eligible).length : 0;
-    return { ready: !!native, rows };
+    return { ready: !!native };
   }
-
   window.__cskinSessionDelete = { revision, beat, stop };
-  return beat(shortcut);
+  return beat(enabled);
 }

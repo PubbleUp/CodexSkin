@@ -30,7 +30,7 @@ fn resolve(configured: &str, applications: &Path) -> anyhow::Result<PathBuf> {
     bail!("未找到 Codex 或 ChatGPT，请检查应用路径（.app 或可执行文件的绝对路径）")
 }
 
-fn running() -> anyhow::Result<Option<Retained<NSRunningApplication>>> {
+pub(crate) fn running() -> anyhow::Result<Option<Retained<NSRunningApplication>>> {
     let mut apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
         &NSString::from_str("com.openai.codex"),
     )

@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import shortcutFromEvent from "../runtime/shortcut.js";
 import { chromium } from "playwright-core";
 
 const runtime = readFileSync(new URL("../runtime/session-delete.js", import.meta.url), "utf8");
@@ -9,12 +8,89 @@ const browserOptions = process.platform === "win32" ? { channel: "msedge" } : {}
 const one = "01910101-1111-7111-8111-111111111111";
 const two = "01920202-2222-7222-8222-222222222222";
 const entry = `
-window.opened = [];
 window.deleted = [];
 window.plusClicks = 0;
-window.scope = { scope: {__scopeBrand:'AppScope'}, resolve(){}, get(signal, target){
-  return signal === allowed && target.hostId === 'local';
-}};
+window.refreshes = 0;
+window.projects = [{projectKind:'local',projectId:'a',label:'甲'}, {projectKind:'local',projectId:'b',label:'乙'}];
+window.records = ['a','b','a','a',null,'a'].map((project,i)=>({
+  project, archived:i===2, id:'01910101-1111-7111-8111-11111111111'+i, updatedAt:1, cwd:'E:/shared',
+  status:i===3?{type:'active',activeFlags:['waitingOnApproval']}:{type:'notLoaded'},
+}));
+window.pending = [records[5].id];
+const allowed = {};
+window.scope = { scope:{__scopeBrand:'AppScope'}, resolve(){}, get(signal){
+  if (signal === 'sidebar') return {hasLoadedWorkspaceRootOptions:true,groups:projects};
+  return signal === allowed;
+} };
+window.manager = {
+  getHostId:()=> 'local',
+  getWorkInProgress:()=>pending.map(conversationId=>({conversationId})),
+  discoverSubagentDescendantSnapshot:()=>({isComplete:true,descendantThreads:[]}),
+  sendRequest(method,args){
+    if(method==='thread/read')return {thread:records.find(r=>r.id===args.threadId)};
+    if(method!=='thread/list')throw Error(method);
+    if(args.attachedToThreadId)return {
+      data:args.attachedToThreadId===window.parentId && args.archived
+        ? [{...records[3], attachedToThreadId:window.parentId}] : [], nextCursor:null
+    };
+    if(args.archived && window.broken)throw Error('offline');
+    const data=records.filter(r=>r.archived===args.archived);
+    const offset=Number(args.cursor);
+    return {data:data.slice(offset,offset+2), nextCursor:offset+2<data.length?String(offset+2):null};
+  },
+  deleteConversation(id){if(id===window.fail)throw Error('failure');deleted.push(id)},
+  refreshRecentConversations(){refreshes++}
+};
+export function __webpack_require__(id){const out={}; __webpack_require__.m[id](out);return out}
+__webpack_require__.m = {
+  grouping(out){
+    const signal={u:()=> 'sidebar'};
+    const visible=signal.u(null,({get:t})=>{let{pendingRemoteProjectPathHostIds:pending}=t()});
+    Object.assign(out,{sidebar:()=>visible});
+    out.sidebar = visible;
+    out.group = function(get,items){
+      const threadProjectAssignments = window.records;
+      return {hasLoadedWorkspaceRootOptions:true,pendingRemoteProjectPathHostIds:[],groups:projects.map(p=>({...p,
+        threadKeys:items.filter(i=>threadProjectAssignments.find(r=>r.id===i.conversationId)?.project===p.projectId).map(i=>i.key)
+      }))};
+    };
+  },
+  bootstrap(out){
+    out.initialize = function(scope){
+      window.unexpectedRemounts = (window.unexpectedRemounts || 0) + 1;
+      throw Error("AppServerManager RPC is unavailable for hostId: local");
+    };
+  },
+  connection(out){
+    out.manager = function(scope,id){
+      const existing = window.hosts;
+      if (existing) return existing.forHost(id);
+      const client = {rpc: window.manager};
+      if (client.rpc) return client.rpc;
+      throw Error("AppServerManager RPC is unavailable for hostId: " + id);
+    };
+  },
+  action(out){
+    Object.assign(out,{open(scope,refs){const DeleteThreadDialog={setPending(){},onRetry(){}};return refs.every(r=>scope.get(allowed,r))},canDelete:allowed});
+  },
+};
+window.showNativeContextMenu=window.original=async items=>{
+  window.items=items;
+  return {id:items.at(-1).id};
+};
+for(const node of document.querySelectorAll('section,header'))node.__reactFiber$fixture={memoizedProps:{value:scope}};
+document.querySelector('header').oncontextmenu = e=>{
+  e.preventDefault();
+  window.showNativeContextMenu([{id:'sort-sidebar'},{id:'collapse-all-projects'}]);
+};
+document.querySelector('section').oncontextmenu = e=>{
+  e.preventDefault();
+  const menu=document.createElement('div');
+  menu.setAttribute('role','menu');
+  menu.innerHTML='<div role="menuitem">归档聊天</div><div role="menuitem">移除项目</div>';
+  menu.onkeydown=e=>{if(e.key==='Escape')menu.remove()};
+  document.body.append(menu);
+};
 window.mount = (key, id, host = 'local', name = '测试会话') => {
   const row = document.createElement('div');
   row.setAttribute('data-app-action-sidebar-thread-id', key);
@@ -38,28 +114,9 @@ window.addPlus = row => {
   row.style.setProperty('--codex-session-title-max-width', '164px');
   row.append(group);
 };
-const allowed = {};
-const action = (m, out) => {
-  async function open(scope, targets, { returnFocusTo } = {}) {
-    if (!targets.every(t => scope.get(allowed, t))) return;
-    returnFocusTo?.focus();
-    const DeleteThreadDialog = document.createElement('dialog');
-    const setPending = () => {};
-    const onRetry = () => {};
-    window.opened.push(targets[0]);
-    DeleteThreadDialog.innerHTML = '<button>取消</button><button>确认删除</button>';
-    DeleteThreadDialog.firstElementChild.onclick = () => DeleteThreadDialog.remove();
-    DeleteThreadDialog.lastElementChild.onclick = () => { window.deleted.push(targets[0]); returnFocusTo.remove(); DeleteThreadDialog.remove(); };
-    document.body.append(DeleteThreadDialog);
-    DeleteThreadDialog.showModal();
-  }
-  Object.assign(out,{ launch:open, canDelete:allowed });
-};
-export const __webpack_require__ = () => { const out = {}; action(null,out); return out; };
-__webpack_require__.m = { fixture:action };
 `;
 
-test("sidebar hides only injected delete actions, uses keyboard focus and releases on stop", async (t) => {
+test("project cleanup includes archives, protects active threads, handles cancellation and restores menus", async (t) => {
   const browser = await chromium.launch(browserOptions);
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -77,15 +134,16 @@ test("sidebar hides only injected delete actions, uses keyboard focus and releas
       main>div:hover .codex-session-actions{opacity:1}
       [data-codex-delete-row="true"]:is(:hover,:focus-within) [data-thread-title]{max-width:var(--codex-session-title-max-width)}
       .codex-delete-button{display:block!important;width:24px;height:24px;visibility:visible!important;overflow:hidden}
-    </style><main></main><script type="module" src="/assets/app.js"></script>` }));
+    </style><header data-app-action-sidebar-section-heading="Projects">项目</header>
+    <section data-app-action-sidebar-project-id="a">甲</section><main></main><script type="module" src="/assets/app.js"></script>` }));
   await page.goto("http://codex-skin.test/index.html");
   await page.evaluate(([one, two]) => {
     window.addPlus(window.mount(`local:client-new-thread:${two}`, one, 'local', '这是一个需要为侧栏操作按钮留出空间的较长会话标题'));
     window.addPlus(window.mount(`other:${two}`, two, 'other', '不支持的主机'));
     window.addPlus(window.mount(`other:${two}`, two, 'local', '主机冲突'));
   }, [one, two]);
-  const install = (binding, revision = "test", lease = 22000) =>
-    page.evaluate(`(${runtime})(${lease},${JSON.stringify(revision)},${JSON.stringify(binding)},${shortcutFromEvent})`);
+  const install = (enabled, revision = "test", lease = 22000) =>
+    page.evaluate(`(${runtime})(${lease},${JSON.stringify(revision)},${enabled})`);
   const rows = page.locator("main:first-of-type > div");
   const first = rows.first();
   const dialog = page.getByRole("dialog");
@@ -112,50 +170,63 @@ test("sidebar hides only injected delete actions, uses keyboard focus and releas
   await first.press('Delete');
   assert.equal(await dialog.count(), 0);
 
-  await install('Delete');
-  await page.waitForFunction(() => window.__cskinSessionDelete.beat().rows === 2);
-  await rows.nth(1).press('Delete');
-  await rows.nth(2).press('Delete');
-  await first.locator('input').press('Delete');
-  await first.locator('.pin').press('Delete');
-  await first.press('Shift+Delete');
-  await first.evaluate(el => el.insertAdjacentHTML('beforeend', '<div contenteditable data-interactive-row-link>重命名</div>'));
-  await first.locator('[contenteditable]').press('Delete');
+  const project = async () => {
+    await page.locator('section').click({button:'right'});
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['归档聊天','移除项目','删除会话']);
+    await page.getByRole('menuitem', {name:'删除会话'}).click();
+  };
+  const all = () => page.locator('header').click({button:'right'});
+  const confirm = () => page.getByRole('button', {name:'永久删除'}).click();
+  const status = page.getByRole('status');
+  await install(true);
+  await page.waitForFunction(() => window.__cskinSessionDelete.beat().ready);
+  await install(true);
+  await first.press('Delete');
   assert.equal(await dialog.count(), 0);
-  // Real Codex focuses a conversation region and then the composer on navigation.
-  await first.evaluate(row => {
-    row.querySelector('input').remove();
-    row.querySelector('[contenteditable]').remove();
-    row.setAttribute('role', 'button');
-    document.body.insertAdjacentHTML('beforeend', '<main role="region" tabindex="-1"></main><div role="textbox" contenteditable data-composer-markdown>draft</div>');
-    row.addEventListener('click', () => {
-      document.querySelector('[role="region"]').focus();
-      setTimeout(() => {
-        document.querySelector('[data-composer-markdown]').focus();
-        window.navigationDone = true;
-      }, 60);
-    });
-  });
-  await first.locator('[data-thread-title]').click();
-  await page.waitForFunction(() => window.navigationDone);
-  await page.waitForSelector('main > div:first-child:focus');
-  await page.locator('[data-composer-markdown]').click();
-  await page.keyboard.press('Delete');
+  await project();
+  assert.match(await dialog.innerText(), /永久删除 2 条会话.*项目「甲」.*已归档 1 条.*跳过.*2 条/s);
+  await page.getByRole('button', {name:'取消'}).click();
+  await dialog.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>deleted), []);
+  await project();
+  await dialog.waitFor();
+  await page.evaluate(()=>{records[0].status={type:'active'}});
+  await confirm();
+  await page.getByText('已删除 1 条，跳过 3 条，失败 0 条。').waitFor();
+  assert.deepEqual(await page.evaluate(()=>deleted), [await page.evaluate(()=>records[2].id)]);
+
+  await page.evaluate(()=>{records[0].status={type:'idle'};window.fail=records[2].id;deleted.length=0});
+  await all();
+  assert.match(await dialog.innerText(), /永久删除 3 条会话.*全部 2 个项目/s);
+  assert.deepEqual(await page.evaluate(()=>items.map(i=>i.label||i.type||i.id)),
+    ['sort-sidebar','collapse-all-projects','separator','删除会话']);
+  await confirm();
+  await page.getByText('已删除 2 条，跳过 2 条，失败 1 条。').waitFor();
+  assert.deepEqual(await page.evaluate(()=>deleted), await page.evaluate(()=>records.slice(0,2).map(r=>r.id)));
+  assert.equal(await page.evaluate(()=>refreshes), 2);
+  await page.evaluate(()=>{window.fail=null;deleted.length=0;window.parentId=records[2].id});
+  await project();
+  await dialog.waitFor();
+  await page.evaluate(()=>{records[0].project='b'});
+  await confirm();
+  await page.getByText('已删除 0 条，跳过 4 条，失败 0 条。').waitFor();
+  assert.deepEqual(await page.evaluate(()=>deleted), []);
+  await page.evaluate(()=>{window.broken=true;deleted.length=0});
+  await project();
+  await status.filter({hasText:'已取消删除'}).waitFor();
+  await page.evaluate(()=>{window.broken=false;window.pending=records.map(r=>r.id)});
+  await all();
+  await status.filter({hasText:'没有可删除'}).waitFor();
   assert.equal(await dialog.count(), 0);
-  await page.evaluate(() => { window.navigationDone = false; });
-  await first.locator('[data-thread-title]').click();
-  await page.waitForFunction(() => window.navigationDone);
-  await page.waitForSelector('main > div:first-child:focus');
-  await second.hover();
-  assert.deepEqual(await layout(second), baseline);
-  await page.keyboard.down('Delete');
-  await page.getByRole('button', { name: '取消' }).click();
-  await first.focus();
-  await page.keyboard.down('Delete');
-  await page.keyboard.up('Delete');
-  assert.equal(await dialog.count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.opened), [{ hostId: 'local', threadId: one }]);
-  assert.deepEqual(await page.evaluate(() => window.deleted), []);
+  await page.evaluate(()=>{window.pending=[]});
+  await project();
+  await dialog.waitFor();
+  await install(false);
+  await dialog.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>deleted), []);
+  assert.equal(await page.evaluate(()=>window.showNativeContextMenu===window.original), true);
+  await all();
+  assert.equal(await page.evaluate(()=>items.length), 2);
 
   // Rebuilt rows, late Codex++ injection, and a group shared with another action.
   await second.evaluate((row, two) => {
@@ -172,24 +243,8 @@ test("sidebar hides only injected delete actions, uses keyboard focus and releas
   await second.locator('.codex-session-actions').evaluate(group => group.insertAdjacentHTML('afterbegin','<button>更多</button>'));
   assert.equal(await second.getByRole('button', {name:'更多'}).isVisible(), true);
   assert.equal(await second.getAttribute('data-codex-delete-row'), 'true');
-  await install('Ctrl+Shift+D');
-  await second.press('Delete');
-  await second.press('Control+d');
-  assert.equal(await dialog.count(), 0);
-  await second.press('Control+Shift+d');
-  await page.getByRole('button', { name: '确认删除' }).click();
-  assert.deepEqual(await page.evaluate(() => window.deleted), [{ hostId: 'local', threadId: two }]);
-  assert.equal(await page.evaluate(() => window.plusClicks), 0);
-  await install(null);
-  await first.press('Control+Shift+d');
-  await first.press('Delete');
-  assert.equal(await dialog.count(), 0);
-  assert.equal(await first.locator('.codex-delete-button').isVisible(), false);
-  await install('Cmd+D', 'fresh');
-  await page.waitForFunction(() => window.__cskinSessionDelete.beat().ready);
-  await first.press('Meta+d');
-  await page.getByRole('button', { name: '取消' }).click();
   await page.evaluate(() => window.__cskinSessionDelete.stop());
+  assert.equal(await page.evaluate(() => window.unexpectedRemounts || 0), 0);
   assert.equal(await first.getAttribute('data-codex-delete-row'), 'true');
   assert.equal(await page.locator('main .codex-delete-button:visible').count(), 3);
   await install(null, 'lease', 250);

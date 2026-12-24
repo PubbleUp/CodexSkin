@@ -3,7 +3,7 @@ use anyhow::{anyhow, bail};
 use reqwest::Client;
 use std::{collections::BTreeMap, time::Instant};
 
-const FILE: &str = "search-service.json";
+pub(super) const FILE: &str = "search-service.json";
 const SERVICE_ID: &str = "com.pubbleup.codexskin.search";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ impl Settings {
             endpoint: None,
         })
     }
-    fn status(&self, g: &Gateway) -> Value {
+    pub(super) fn status(&self, g: &Gateway) -> Value {
         let running =
             g.services().search.is_some() && g.running.as_ref().is_some_and(|r| r.route.matches());
         let activity = g.running.as_ref().map(|r| r.monitor.lock().unwrap());
@@ -104,7 +104,7 @@ impl Settings {
 
 pub(super) async fn action(
     state: &Store,
-    gateway: &Mutex<Gateway>,
+    gateway: &super::Client,
     op: &str,
     data: Value,
 ) -> Result<Value> {
@@ -112,7 +112,7 @@ pub(super) async fn action(
     let dir = &state.dir;
     let old = Settings::load(dir)?;
     if op == "search_status" {
-        return Ok(old.status(&gateway.lock().unwrap()));
+        return gateway.status(dir, true, state.isolated, old.enabled).await;
     }
     ensure!(!state.isolated, "隔离模式下不能更改联网搜索");
     let mut cfg = old.clone();
@@ -155,22 +155,9 @@ pub(super) async fn action(
         }
         _ => bail!("未知搜索操作"),
     }
-    let mut g = gateway.lock().unwrap();
-    let saved = (|| -> Result<()> {
-        let mut next = g.services();
-        next.search = cfg
-            .enabled
-            .then(|| cfg.service(""))
-            .transpose()?
-            .map(Arc::new);
-        settings::atomic_write(&dir.join(FILE), &serde_json::to_vec(&cfg)?)?;
-        if let Err(e) = g.update(dir, next) {
-            settings::atomic_write(&dir.join(FILE), &serde_json::to_vec(&old)?)?;
-            return Err(e);
-        }
-        Ok(())
-    })();
+    let saved = gateway.apply(dir, Request::Search(cfg.clone())).await;
     if let Some(id) = if saved.is_ok() { obsolete } else { replacement }
+        && Settings::load(dir).is_ok_and(|cfg| !cfg.credentials.values().any(|value| value == &id))
         && let Ok(entry) = credential(&id)
     {
         match entry.delete_credential() {
@@ -179,9 +166,7 @@ pub(super) async fn action(
             Err(_) => {}
         }
     }
-    saved?;
-    g.search_error.clear();
-    Ok(cfg.status(&g))
+    saved
 }
 
 #[derive(Default)]
