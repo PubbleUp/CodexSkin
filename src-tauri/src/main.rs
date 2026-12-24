@@ -792,6 +792,17 @@ mod updater;
 fn main() {
     let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        // Windows adds a native frame around the tray's transparent CSS corners.
+        let windows = &mut context.config_mut().app.windows;
+        if let Some(tray) = windows.iter_mut().find(|window| window.label == "tray") {
+            tray.shadow = false;
+        }
+        context
+    };
     if isolated.is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|a, args, _| {
             if !args.iter().any(|arg| arg == "--background") {
@@ -839,7 +850,7 @@ fn main() {
         _=>{}
     }
  })
- .build(tauri::generate_context!()).expect("无法启动 Codex Skin")
+ .build(context).expect("无法启动 Codex Skin")
  .run(|app,event|match event{
     tauri::RunEvent::Exit => image_gateway::shutdown(app),
     tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
