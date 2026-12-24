@@ -2615,7 +2615,7 @@ function App() {
             </Row>
             <Row
               title="关闭窗口后常驻"
-              desc="关闭窗口后皮肤继续生效。请从 Windows 系统托盘或 macOS 右上角菜单栏打开 Codex Skin，选择「恢复外观并退出」结束程序。"
+              desc="关闭窗口后皮肤继续生效。请从 Windows 系统托盘或 macOS 右上角菜单栏打开 Codex Skin，选择「恢复外观并退出」关闭皮肤。若 Codex 仍在运行，已启用的网关会在后台继续服务，直到 Codex 完全退出。"
             >
               <span>始终开启</span>
             </Row>
@@ -2855,7 +2855,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
       ))) return;
       if (enable && !saved.running && !(await confirm(
         "Codex Skin 将修改 Codex 的 config.toml，让当前供应商的请求经过本机网关。原生生图的提示词和参考图将发往 " +
-          draft.baseUrl + "，对话转发至原服务。请保持 Codex Skin 运行，启停后重启 Codex。",
+          draft.baseUrl + "，对话转发至原服务。启停生图工具后请重启 Codex。退出皮肤后，网关会继续运行到 Codex 关闭。",
         { title: "启用原生生图", okLabel: "保存并启用", cancelLabel: "取消" },
       ))) return;
       const data = { config: { ...draft, enabled: enable }, key };
@@ -3045,7 +3045,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
       if (action === "search_save" && enabled && (!saved.running || saved.provider !== name) &&
         !(await confirm(
           "Codex Skin 会临时修改 config.toml，让第三方 Responses 对话经过本机 HTTP 网关。搜索时会把模型生成的关键词和搜索限制发送至 " +
-          name + "，可能消耗额度。请保持 Codex Skin 运行，首次启用后重启 Codex。",
+          name + "，可能消耗额度。首次启用后请重启 Codex。退出皮肤后，网关会继续运行到 Codex 关闭。",
           { title: "启用联网搜索", okLabel: "保存并启用", cancelLabel: "取消" },
         ))) return;
       const data = { config: { ...draft, enabled }, key: action === "search_save" || action === "search_test" ? key : "" };

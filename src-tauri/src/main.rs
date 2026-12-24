@@ -790,6 +790,13 @@ async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
 
 mod updater;
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gateway-worker") {
+        if let Err(error) = image_gateway::worker() {
+            eprintln!("本地网关启动失败，{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
     let context = tauri::generate_context!();
@@ -852,7 +859,6 @@ fn main() {
  })
  .build(context).expect("无法启动 Codex Skin")
  .run(|app,event|match event{
-    tauri::RunEvent::Exit => image_gateway::shutdown(app),
     tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
         api.prevent_exit();
         if let Some(w)=app.get_webview_window("main"){let _=w.hide();}
