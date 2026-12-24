@@ -116,7 +116,6 @@ impl Monitor {
             .unwrap_or_else(|e| format!("资料同步未完成：{e}"));
         let mut profile_windows = 0;
         let mut delete_windows = 0;
-        let mut delete_rows = 0;
         let show_profile = profile.enabled
             && [
                 &profile.name,
@@ -127,14 +126,12 @@ impl Monitor {
             .iter()
             .any(|v| !v.is_empty());
         // Sidebar button suppression stays active independently of all feature toggles.
-        let binding = pref.session_delete.then_some(&pref.session_delete_shortcut);
         let session_delete = format!(
-            "{}({})(undefined,{},{},{})",
+            "{}({})(undefined,{},{})",
             if pref.session_log { "" } else { "window.__cskinSessionLog?.stop();" },
             include_str!("../../runtime/session-delete.js"),
             json!(&state.instance),
-            json!(binding),
-            include_str!("../../runtime/shortcut.js").replace("export default ", "")
+            json!(pref.session_delete)
         );
         let chat = if pref.chat_center {
             format!(
@@ -177,7 +174,7 @@ impl Monitor {
             let restart_pid = self.host.restart_pid;
             #[cfg(not(target_os = "macos"))]
             let restart_pid = None::<i32>;
-            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"deleteRows":0,"total":0,"applied":0,"error":error,"restartPid":restart_pid});
+            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"total":0,"applied":0,"error":error,"restartPid":restart_pid});
         };
         for page in targets.iter().filter(|v| eligible(v)) {
             let Some(key) = page["id"].as_str().filter(|v| {
@@ -213,7 +210,6 @@ impl Monitor {
                 && status["ready"] == true
             {
                 delete_windows += 1;
-                delete_rows += status["rows"].as_u64().unwrap_or_default();
             }
             if !matches!(
                 timeout(Duration::from_secs(2), eval(&endpoint, &chat)).await,
@@ -305,6 +301,6 @@ impl Monitor {
             self.touched = false;
             self.seen.clear()
         }
-        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"deleteRows":delete_rows,"total":total,"applied":applied,"error":error,"connectedPort":port})
+        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"total":total,"applied":applied,"error":error,"connectedPort":port})
     }
 }

@@ -62,7 +62,6 @@ import {
   Link2,
   KeyRound,
 } from "lucide-react";
-import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
 type Dict = Record<string, any>;
 const logStyles = ["formal", "friendly", "playful"];
@@ -2566,30 +2565,15 @@ function App() {
                   set={(session_delete) => settings({ session_delete }, true)}
                 />
               </div>
-              <small>选中侧栏会话后，按快捷键打开删除确认。</small>
-              <div className="shortcut-panel">
-                {p.session_delete ? (
-                  <DeleteShortcut
-                    value={p.session_delete_shortcut || "Delete"}
-                    save={(session_delete_shortcut) => settings({ session_delete_shortcut }, true)}
-                  />
-                ) : (
-                  <>
-                    <small>当前快捷键</small>
-                    <kbd>{(p.session_delete_shortcut || "Delete").split("+").join(" + ")}</kbd>
-                    <small>开启后可录制新的快捷键</small>
-                  </>
-                )}
-              </div>
-              <small>单击会话标题，或用键盘将焦点移到会话上，再按快捷键。</small>
+              <small>右键具体项目可删除该项目的会话，右键「项目」标题可清空所有项目的会话。</small>
               <div className="ext-note">
                 <Info />
                 <div>
-                  <small>Codex 会在永久删除前要求确认。</small>
+                  <small>包含已归档会话，跳过运行中或等待操作的会话。永久删除前会显示数量并要求确认。</small>
                   {p.session_delete && (
                     <small role="status">
                       {status.deleteWindows
-                        ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
+                        ? "项目右键菜单已启用。"
                         : status.total
                           ? "等待 Codex 加载原生删除功能。"
                           : "等待连接 Codex 窗口。"}
@@ -2733,58 +2717,6 @@ import { TrayPopup } from "./TrayPopup";
 createRoot(document.getElementById("root")!).render(
   location.search.includes("tray=1") ? <TrayPopup /> : <App />,
 );
-
-function DeleteShortcut({ value, save }: { value: string; save: (key: string) => Promise<void> }) {
-  const [recording, record] = use(false);
-  const [saving, setSaving] = use(false);
-  useEffect(() => {
-    if (!recording) return;
-    const cancel = () => record(false);
-    window.addEventListener("blur", cancel);
-    return () => window.removeEventListener("blur", cancel);
-  }, [recording]);
-
-  async function bind(next: string) {
-    record(false);
-    if (next === value) return;
-    setSaving(true);
-    try {
-      await save(next);
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <>
-      <small>{recording ? "按 Esc 取消录制" : "点击快捷键重新录制"}</small>
-      <button
-        type="button"
-        aria-label="录制删除快捷键"
-        aria-pressed={recording}
-        disabled={saving}
-        onClick={(event) => {
-          event.currentTarget.focus();
-          record(true);
-        }}
-        onBlur={() => record(false)}
-        onKeyDown={(event) => {
-          if (!recording) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.repeat || event.nativeEvent.isComposing) return;
-          if (event.key === "Escape") return record(false);
-          const next = shortcutFromEvent(event.nativeEvent);
-          if (next) void bind(next);
-        }}
-      >
-        {recording ? "请按下快捷键…" : value.split("+").join(" + ")}
-      </button>
-      <button type="button" className="reset-shortcut" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
-        <RotateCcw />恢复默认
-      </button>
-    </>
-  );
-}
 
 function EnvironmentTime({ isolated }: { isolated: boolean }) {
   const [omitted, setOmitted] = use<boolean>();
