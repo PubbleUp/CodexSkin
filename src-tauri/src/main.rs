@@ -82,7 +82,6 @@ struct Prefs {
     session_delete: bool,
     session_log: bool,
     session_log_style: session_log::Style,
-    session_delete_shortcut: String,
     chat_center: bool,
     chat_width: u16,
     follow: bool,
@@ -116,7 +115,6 @@ impl Default for Prefs {
             session_delete: false,
             session_log: false,
             session_log_style: session_log::Style::Formal,
-            session_delete_shortcut: "Delete".into(),
             profile: LocalProfile::default(),
             chat_center: false,
             chat_width: 1400,
@@ -136,15 +134,13 @@ impl Default for Prefs {
     }
 }
 #[test]
-fn session_delete_preferences_round_trip() {
-    let mut prefs: Prefs = serde_json::from_str(r#"{"session_delete":true}"#).unwrap();
-    assert_eq!(prefs.session_delete_shortcut, "Delete");
-    prefs.session_delete_shortcut = "Ctrl+Shift+D".into();
-    prefs.session_delete = false;
-    let saved = serde_json::to_vec_pretty(&prefs).unwrap();
-    let restored: Prefs = serde_json::from_slice(&saved).unwrap();
-    assert!(!restored.session_delete);
-    assert_eq!(restored.session_delete_shortcut, "Ctrl+Shift+D");
+fn session_delete_ignores_legacy_shortcut() {
+    let prefs: Prefs = serde_json::from_str(
+        r#"{"session_delete":true,"session_delete_shortcut":"Ctrl+Shift+D"}"#,
+    ).unwrap();
+    assert!(prefs.session_delete);
+    assert!(serde_json::to_value(prefs).unwrap().get("session_delete_shortcut").is_none());
+    assert!(!Prefs::default().session_delete);
 }
 
 impl Prefs {
@@ -794,8 +790,26 @@ async fn verify_resident_window(app: &AppHandle) -> anyhow::Result<()> {
 
 mod updater;
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gateway-worker") {
+        if let Err(error) = image_gateway::worker() {
+            eprintln!("本地网关启动失败，{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let isolated = std::env::var_os("CODEX_SKIN_TEST_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        // Windows adds a native frame around the tray's transparent CSS corners.
+        let windows = &mut context.config_mut().app.windows;
+        if let Some(tray) = windows.iter_mut().find(|window| window.label == "tray") {
+            tray.shadow = false;
+        }
+        context
+    };
     if isolated.is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|a, args, _| {
             if !args.iter().any(|arg| arg == "--background") {
@@ -843,9 +857,8 @@ fn main() {
         _=>{}
     }
  })
- .build(tauri::generate_context!()).expect("无法启动 Codex Skin")
+ .build(context).expect("无法启动 Codex Skin")
  .run(|app,event|match event{
-    tauri::RunEvent::Exit => image_gateway::shutdown(app),
     tauri::RunEvent::ExitRequested { code:None, api, .. }=>{
         api.prevent_exit();
         if let Some(w)=app.get_webview_window("main"){let _=w.hide();}

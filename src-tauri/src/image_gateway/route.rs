@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::net::TcpListener;
 use toml_edit::{DocumentMut, Item, TableLike, value};
 
-const JOURNAL: &str = "image-route.json";
+pub(super) const JOURNAL: &str = "image-route.json";
 const RESUME: &str = "image-endpoint.json";
 
 // Codex caches the complete endpoint and its local header for the life of

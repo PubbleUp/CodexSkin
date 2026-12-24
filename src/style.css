@@ -1884,8 +1884,7 @@ html[data-mode="dark"] .extensions-grid {
 .extension-profile [role="status"] small:first-child {
   color: var(--green);
 }
-.chat-diagram,
-.shortcut-panel {
+.chat-diagram {
   display: grid;
   place-items: center;
   align-content: center;
@@ -2031,41 +2030,6 @@ html[data-mode="dark"] .extensions-grid {
 .ext-note svg {
   margin-top: 2px;
   color: var(--green);
-}
-.shortcut-panel {
-  gap: 8px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.shortcut-panel :is(kbd, [aria-pressed]) {
-  min-width: 104px;
-  max-width: 100%;
-  min-height: 38px;
-  height: auto;
-  padding: 6px 14px;
-  text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font: 600 14px/1.5 ui-monospace, monospace;
-  border: 1px solid var(--ext-line);
-  border-bottom-width: 3px;
-  border-radius: 9px;
-  background: var(--card);
-}
-.shortcut-panel :is([aria-pressed="true"], [aria-pressed]:hover) {
-  color: var(--green);
-  background: var(--tint);
-  border-color: var(--green);
-}
-.reset-shortcut {
-  color: var(--green);
-  font-size: 12px;
-  background: transparent;
-  border: 0;
-  gap: 4px;
-  margin-block: -7px;
-}
-.reset-shortcut svg {
-  width: 13px;
 }
 @container (max-width: 352px) {
   .image-service .ext-footer {
