@@ -217,6 +217,11 @@ fn present(app: &AppHandle, menu: bool, anchor: Anchor) -> tauri::Result<()> {
     }
     w.emit("popup-refresh", menu)?;
     w.show()?;
+    // On macOS show() already makes the popup key when the app is active.
+    #[cfg(target_os = "macos")]
+    if w.is_focused()? {
+        return Ok(());
+    }
     w.set_focus()
 }
 
@@ -360,7 +365,6 @@ mod tests {
 pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
     let w = app.get_webview_window("tray").context("托盘窗口未创建")?;
     let main = app.get_webview_window("main").unwrap();
-    main.hide()?;
     #[cfg(target_os = "macos")]
     let pos = app
         .tray_by_id(TRAY_ID)
@@ -369,6 +373,26 @@ pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
         .context("菜单栏图标未定位")?;
     #[cfg(not(target_os = "macos"))]
     let pos = app.cursor_position()?;
+    #[cfg(target_os = "macos")]
+    verify_popups(app, dir, pos, true).await?;
+    main.hide()?;
+    verify_popups(app, dir, pos, false).await?;
+    gesture(app, MouseButton::Left, false, pos);
+    gesture(app, MouseButton::Left, true, pos);
+    gesture(app, MouseButton::Left, false, pos);
+    tokio::time::sleep(Duration::from_millis(430)).await;
+    ensure!(!w.is_visible()? && main.is_visible()?, "双击未打开主界面");
+    Ok(())
+}
+
+async fn verify_popups(
+    app: &AppHandle,
+    dir: &Path,
+    pos: Anchor,
+    main_visible: bool,
+) -> anyhow::Result<()> {
+    let w = app.get_webview_window("tray").context("托盘窗口未创建")?;
+    let main = app.get_webview_window("main").context("主窗口未创建")?;
     for (button, marker) in [
         (MouseButton::Left, "quick.json"),
         (MouseButton::Right, "menu.json"),
@@ -385,7 +409,7 @@ pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
         ensure!(
-            w.is_visible()? && !main.is_visible()? && path.exists(),
+            w.is_visible()? && main.is_visible()? == main_visible && path.exists(),
             "托盘面板未显示: {marker}, main={}, popup={}, ready={}",
             main.is_visible()?,
             w.is_visible()?,
@@ -410,13 +434,28 @@ pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
                     && frame.size == expected.size,
                 "菜单栏面板位置或尺寸错误: {marker}, {frame:?}, expected {expected:?}"
             );
+            // Let queued focus events run before checking ownership of the keyboard.
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            ensure!(
+                w.is_visible()? && w.is_focused()? && !main.is_focused()?,
+                "托盘面板失焦: {marker}, main_visible={main_visible}"
+            );
+            if main_visible && button == MouseButton::Right {
+                main.set_focus()?;
+                for _ in 0..50 {
+                    if !w.is_visible()? && main.is_focused()? {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+                ensure!(
+                    !w.is_visible()? && main.is_focused()?,
+                    "切回主窗口时菜单未关闭"
+                );
+                continue;
+            }
         }
         w.hide()?;
     }
-    gesture(app, MouseButton::Left, false, pos);
-    gesture(app, MouseButton::Left, true, pos);
-    gesture(app, MouseButton::Left, false, pos);
-    tokio::time::sleep(Duration::from_millis(430)).await;
-    ensure!(!w.is_visible()? && main.is_visible()?, "双击未打开主界面");
     Ok(())
 }

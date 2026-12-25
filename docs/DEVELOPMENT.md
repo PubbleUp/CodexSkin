@@ -18,7 +18,13 @@ Rust 每 5 秒查询一次指定回环端口的 /json/list，不扫描端口。�
 
 ## 主题与接口
 
-独立数据根目录下 settings.json 原子替换；dream-skin/themes 下按 ID 分目录，使用 theme.json、image.* 和可选 theme.css、manifest.json、LICENSE.txt。缓存与缩略图可重新生成。上游社区使用 https://api.dreamskin.cc/v1/themes ，每页 48，最多 500；详情、缩略图和下载分别追加版本 ID 以及 preview/thumbnail 或 download。核对元数据、大小、SHA-256、清单、文件类型与安全 CSS 白名单。主题市场读取 https://raw.githubusercontent.com/BigPizzaV3/CodexPlusPlus-Themes/main/index.json ，按受限相对路径下载配置和媒体并校验两个摘要。两个来源分别缓存。未经信任的主题 JS 不作为可执行输入。
+应用数据目录的 `codex-skin.db` 由主进程在启动网关前初始化。版本由 `PRAGMA user_version` 管理。版本 1 在单个事务中导入 `settings.json`、`image-service.json`、`search-service.json` 和 `dream-skin/market/installed.json`。原文件留作升级前的快照。迁移失败时回滚，后续启动只在迁移未完成时重试。遇到更高版本数据库会停止写入。切回旧版本只能看到升级前的设置。
+
+主程序更新偏好，后台网关在同一事务中保存服务设置和加密凭据。旧网关仍在运行时，保持新版 Codex Skin 打开并退出 Codex。旧网关释放控制权后，新版会自动接管。网关控制、路由恢复、第三方资料同步和外部应用配置保留原文件格式。隔离测试不会读取真实系统凭据。
+
+macOS 使用 AES-256-GCM 和随机 nonce，将凭据 ID 和目标地址或搜索服务名绑定到密文。随机密钥位于 `~/.local/share/com.pubbleup.codexskin/vault-v1.key`，目录权限 0700，文件权限 0600。仅复制数据库无法恢复密钥。同一用户下能读取两份文件的进程仍有能力解密。Windows 使用当前用户的 DPAPI 加密。更换电脑或丢失密钥后请重新填写 API Key。
+
+dream-skin/themes 下按 ID 分目录，使用 theme.json、image.* 和可选 theme.css、manifest.json、LICENSE.txt。缓存与缩略图可重新生成。上游社区使用 https://api.dreamskin.cc/v1/themes ，每页 48，最多 500；详情、缩略图和下载分别追加版本 ID 以及 preview/thumbnail 或 download。核对元数据、大小、SHA-256、清单、文件类型与安全 CSS 白名单。主题市场读取 https://raw.githubusercontent.com/BigPizzaV3/CodexPlusPlus-Themes/main/index.json ，按受限相对路径下载配置和媒体并校验两个摘要。两个来源分别缓存。未经信任的主题 JS 不作为可执行输入。
 
 ## 版本维护
 

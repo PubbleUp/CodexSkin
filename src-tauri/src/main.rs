@@ -5,6 +5,7 @@ mod dream_skin_library;
 mod dream_skin_market;
 mod dream_skin_package;
 mod settings;
+mod storage;
 mod assets {
     pub fn dream_skin_default_image() -> (&'static str, &'static [u8]) {
         ("image/png", include_bytes!("../icons/icon.png"))
@@ -29,6 +30,7 @@ fn check_image(b: &[u8]) -> anyhow::Result<()> {
 async fn catalogs() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
+    storage::initialize(p, true).unwrap();
     let (a, b) = tokio::join!(
         dream_skin_community::load_community_catalog(p),
         dream_skin_market::load_market(p)
@@ -362,7 +364,7 @@ async fn finish_import(
     let mut monitor = state.monitor.lock().await;
     let next = imported.remap_prefs(pref);
     if let Some(next) = &next {
-        settings::atomic_write(&state.dir.join("settings.json"), &serde_json::to_vec_pretty(next)?)?;
+        storage::save_prefs(&state.dir, next)?;
         *state.prefs.lock().unwrap() = next.clone();
         let _ = app.emit("prefs-changed", next);
     }
@@ -484,7 +486,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             for key in [&p.day, &p.night, &p.selected] {
                 library::load_stored_dream_skin_theme(dir, key)?;
             }
-            settings::atomic_write(&dir.join("settings.json"), &serde_json::to_vec_pretty(&p)?)?;
+            storage::save_prefs(dir, &p)?;
             *state.prefs.lock().unwrap() = p.clone();
             let _ = app.emit("prefs-changed", &p);
             json!(true)
@@ -667,10 +669,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 saved.enabled = true;
                 saved.follow = false;
             }
-            settings::atomic_write(
-                &dir.join("settings.json"),
-                &serde_json::to_vec_pretty(&saved)?,
-            )?;
+            storage::save_prefs(dir, &saved)?;
             *state.prefs.lock().unwrap() = saved;
             return Ok(json!(previous));
         }
@@ -692,11 +691,21 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
 }
 #[tauri::command]
 async fn api(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: tauri::State<'_, Store>,
     action: String,
     data: Value,
 ) -> Result<Value, String> {
+    if action == "api_key_display" {
+        if state.isolated || window.label() != "main" {
+            return Err("当前窗口无法查看密钥".into());
+        }
+        let _guard = state.mutate.lock().await;
+        return image_gateway::key_display(&state.dir, &data)
+            .map(Value::String)
+            .map_err(|_| "无法读取已保存的密钥，请重新填写".to_owned());
+    }
     let result = handle(&app, &state, &action, data).await;
     if state.isolated
         && let Err(e) = &result
@@ -818,7 +827,10 @@ fn main() {
         }));
     }
     builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updater::Pending::default()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build()).invoke_handler(tauri::generate_handler![api,updater::check_update,updater::install_update]).setup(move|app|{
- let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;let config=dir.join("settings.json");let mut prefs:Prefs=if config.exists(){serde_json::from_slice(&fs::read(config)?)?}else{Prefs::default()};if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
+ let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;
+ storage::initialize(&dir, isolated.is_some())?;
+ let mut prefs = storage::prefs(&dir)?;
+ if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
  image_gateway::init(app.handle());
@@ -846,7 +858,18 @@ fn main() {
  })
  .on_window_event(|w,event|{
     match event {
-        tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{if std::env::var_os("CODEX_SKIN_SMOKE").is_none() || !w.state::<Store>().isolated {let _=w.hide();}}
+        tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{
+            // AppKit can deliver a previous blur after the popup has regained focus.
+            #[cfg(target_os = "macos")]
+            if w.is_focused().unwrap_or(false) {
+                return;
+            }
+            #[cfg(not(target_os = "macos"))]
+            if std::env::var_os("CODEX_SKIN_SMOKE").is_some() && w.state::<Store>().isolated {
+                return;
+            }
+            let _=w.hide();
+        }
         tauri::WindowEvent::CloseRequested {api,..}=>{
             api.prevent_close();
             let _=w.hide();

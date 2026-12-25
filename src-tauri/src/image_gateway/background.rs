@@ -13,6 +13,7 @@ const CONTROL: &str = "gateway-control.json";
 const OWNER: &str = "gateway-owner.lock";
 const UI: &str = "gateway-ui.lock";
 const ERROR: &str = "gateway-recovery-error.txt";
+const UPGRADING: &str = "请退出 Codex 并保持 Codex Skin 打开，旧网关退出后会自动连接。";
 
 fn acquire(dir: &Path, name: &str) -> Result<Option<File>> {
     let file = File::options()
@@ -32,12 +33,14 @@ fn acquire(dir: &Path, name: &str) -> Result<Option<File>> {
 // lease serializes recovery, binding and teardown across worker generations.
 #[derive(Default)]
 pub(super) struct Client {
-    lease: Option<File>,
+    lease: std::sync::OnceLock<File>,
     startup_error: String,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Control {
+    #[serde(default)]
+    sqlite: bool,
     port: u16,
     nonce: String,
     config: PathBuf,
@@ -46,8 +49,8 @@ struct Control {
 #[derive(Serialize, Deserialize)]
 pub(super) enum Request {
     Status { search: bool },
-    Image(Config),
-    Search(search::Settings),
+    Image(Config, Option<Vec<u8>>),
+    Search(search::Settings, Option<Vec<u8>>),
 }
 
 type Reply = std::result::Result<Value, String>;
@@ -108,6 +111,7 @@ async fn connect(dir: &Path) -> Result<TcpStream> {
             && let Ok(info) = serde_json::from_slice::<Control>(&bytes)
             && let Ok(mut socket) = TcpStream::connect(("127.0.0.1", info.port)).await
         {
+            ensure!(info.sqlite, UPGRADING);
             ensure!(
                 info.config == config_path()?,
                 "后台网关使用了不同的 CODEX_HOME"
@@ -132,16 +136,56 @@ async fn call(dir: &Path, request: Request) -> Result<Value> {
     .await?
 }
 
+// A legacy worker checks the UI lock twice before exiting. Holding it while
+// waiting for that worker would prevent the handoff even after Codex quits.
+fn claim_ui(dir: &Path) -> Result<Option<File>> {
+    let lease = acquire(dir, UI)?.context("无法获取本地网关控制权")?;
+    if acquire(dir, OWNER)?.is_none()
+        && let Ok(bytes) = fs::read(dir.join(CONTROL))
+        && let Ok(info) = serde_json::from_slice::<Control>(&bytes)
+        && !info.sqlite
+    {
+        ensure!(
+            info.config == config_path()?,
+            "后台网关使用了不同的 CODEX_HOME"
+        );
+        return Ok(None);
+    }
+    Ok(Some(lease))
+}
+
+async fn prepare(dir: &Path) -> Result<Option<File>> {
+    let lease = claim_ui(dir)?;
+    if lease.is_some() || !matches!(desktop_running(dir).await, Ok(false)) {
+        return Ok(lease);
+    }
+    // Give the old worker two four-second ticks before desktop auto-launch.
+    for _ in 0..36 {
+        sleep(Duration::from_millis(250)).await;
+        if let Some(file) = claim_ui(dir)? {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
 pub fn init(app: &tauri::AppHandle) {
     let state = app.state::<Store>();
     let mut client = Client::default();
+    let mut pending = false;
     if !state.isolated {
         let dir = &state.dir;
-        match acquire(dir, UI) {
-            Ok(Some(file)) => client.lease = Some(file),
-            _ => client.startup_error = "无法获取本地网关控制权".into(),
+        match tauri::async_runtime::block_on(prepare(dir)) {
+            Ok(Some(file)) => {
+                let _ = client.lease.set(file);
+            }
+            Ok(None) => {
+                client.startup_error = UPGRADING.into();
+                pending = true;
+            }
+            Err(e) => client.startup_error = e.to_string(),
         }
-        if client.lease.is_some() && needed(dir) {
+        if client.lease.get().is_some() && needed(dir) {
             // Finish installing the route before the desktop auto-launch.
             if let Err(e) =
                 tauri::async_runtime::block_on(call(dir, Request::Status { search: false }))
@@ -151,6 +195,24 @@ pub fn init(app: &tauri::AppHandle) {
         }
     }
     app.manage(client);
+    if pending {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let state = app.state::<Store>();
+            let dir = &state.dir;
+            let client = app.state::<Client>();
+            loop {
+                sleep(Duration::from_secs(1)).await;
+                if let Ok(Some(file)) = claim_ui(dir) {
+                    let _ = client.lease.set(file);
+                    if needed(dir) {
+                        let _ = call(dir, Request::Status { search: false }).await;
+                    }
+                    break;
+                }
+            }
+        });
+    }
 }
 
 impl Client {
@@ -162,17 +224,14 @@ impl Client {
         enabled: bool,
     ) -> Result<Value> {
         let mut g = Gateway::default();
-        if !isolated {
-            let error = if self.lease.is_none() {
+        if !isolated && enabled {
+            let error = if self.lease.get().is_none() {
                 self.startup_error.clone()
-            } else if enabled || dir.join(route::JOURNAL).exists() || !self.startup_error.is_empty()
-            {
+            } else {
                 match call(dir, Request::Status { search }).await {
                     Ok(reply) => return Ok(reply),
                     Err(e) => e.to_string(),
                 }
-            } else {
-                String::new()
             };
             g.error = error.clone();
             g.search_error = error;
@@ -181,7 +240,7 @@ impl Client {
     }
 
     pub(super) async fn apply(&self, dir: &Path, request: Request) -> Result<Value> {
-        ensure!(self.lease.is_some(), "无法获取本地网关控制权");
+        ensure!(self.lease.get().is_some(), "{}", self.startup_error);
         call(dir, request).await
     }
 }
@@ -195,41 +254,56 @@ fn status(dir: &Path, gateway: &Gateway, search: bool) -> Result<Value> {
 }
 
 fn dispatch(dir: &Path, g: &mut Gateway, request: Request) -> Result<Value> {
-    let mut next = g.services();
-    let (search, name, settings, old) = match request {
-        Request::Status { search } => return status(dir, g, search),
-        Request::Image(cfg) => {
+    if let Request::Status { search } = &request {
+        return status(dir, g, *search);
+    }
+    let mut db = storage::open(dir)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let previous = g.services();
+    let mut next = previous.clone();
+    let search = match request {
+        Request::Status { .. } => unreachable!(),
+        Request::Image(cfg, replacement) => {
+            let old: Config = storage::service(&tx, IMAGE)?;
+            if let Some(bytes) = replacement {
+                vault::insert(&tx, &cfg.credential, &bytes)?;
+            }
+            if old.credential != cfg.credential && !old.credential.is_empty() {
+                vault::remove(&tx, &old.credential)?;
+            }
             next.image = cfg
                 .enabled
-                .then(|| cfg.service(""))
+                .then(|| cfg.saved_service(dir, &tx))
                 .transpose()?
                 .map(Arc::new);
-            (
-                false,
-                PREFS,
-                serde_json::to_vec(&cfg)?,
-                serde_json::to_vec(&Config::load(dir)?)?,
-            )
+            storage::save_service(&tx, IMAGE, &cfg)?;
+            false
         }
-        Request::Search(cfg) => {
+        Request::Search(cfg, replacement) => {
+            let old: search::Settings = storage::service(&tx, SEARCH)?;
+            if let Some(bytes) = replacement {
+                let id = cfg.credentials.get(&cfg.provider).context("缺少搜索凭据")?;
+                vault::insert(&tx, id, &bytes)?;
+            }
+            for id in old.credentials.values() {
+                if !cfg.credentials.values().any(|v| v == id) {
+                    vault::remove(&tx, id)?;
+                }
+            }
             next.search = cfg
                 .enabled
-                .then(|| cfg.service(""))
+                .then(|| cfg.saved_service(dir, &tx))
                 .transpose()?
                 .map(Arc::new);
-            (
-                true,
-                search::FILE,
-                serde_json::to_vec(&cfg)?,
-                serde_json::to_vec(&search::Settings::load(dir)?)?,
-            )
+            storage::save_service(&tx, SEARCH, &cfg)?;
+            true
         }
     };
-    let file = dir.join(name);
-    settings::atomic_write(&file, &settings)?;
-    if let Err(e) = g.update(dir, next) {
-        settings::atomic_write(&file, &old)?;
-        return Err(e);
+    g.update(dir, next)?;
+    if let Err(e) = tx.commit() {
+        g.update(dir, previous)
+            .context("保存失败，恢复原网关失败")?;
+        return Err(e.into());
     }
     if search {
         g.search_error.clear();
@@ -271,6 +345,7 @@ pub fn worker() -> Result<()> {
             let _ = fs::remove_file(dir.join(CONTROL));
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let info = Control {
+                sqlite: true,
                 port: listener.local_addr()?.port(),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 config: config_path()?,
@@ -295,12 +370,7 @@ async fn desktop_running(dir: &Path) -> Result<bool> {
     }
     #[cfg(windows)]
     {
-        let file = dir.join("settings.json");
-        let prefs = if file.try_exists()? {
-            serde_json::from_slice(&fs::read(file)?)?
-        } else {
-            crate::Prefs::default()
-        };
+        let prefs = storage::prefs(dir)?;
         Ok(crate::windows_host::tray_target(&prefs).await?.is_some())
     }
     #[cfg(target_os = "macos")]
@@ -389,6 +459,7 @@ mod lifecycle {
         runtime.block_on(async {
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let info = Control {
+                sqlite: true,
                 port: listener.local_addr()?.port(),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 config: config_path()?,
@@ -417,6 +488,7 @@ mod lifecycle {
     async fn worker_survives_skin_exit_and_recovers_after_desktop_exit() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path();
+        storage::initialize(dir, true)?;
         let ui = acquire(dir, UI)?.unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let original = format!(
@@ -509,6 +581,168 @@ mod lifecycle {
         assert_eq!(fs::read_to_string(config)?, original);
         assert!(!dir.join(route::JOURNAL).exists());
         assert!(!dir.join(ERROR).exists());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use search::Provider;
+
+    #[test]
+    fn legacy_handoff_leaves_ui_unlocked_until_worker_exits() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let owner = acquire(dir, OWNER)?.unwrap();
+        let mut control = json!({"port":1,"config":config_path()?,"nonce":"fixture"});
+        fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+        assert!(claim_ui(dir)?.is_none());
+        assert!(acquire(dir, UI)?.is_some());
+        drop(owner);
+        let ui = claim_ui(dir)?.unwrap();
+        assert!(acquire(dir, UI)?.is_none());
+        drop(ui);
+        let _owner = acquire(dir, OWNER)?.unwrap();
+        control["sqlite"] = json!(true);
+        fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+        assert!(claim_ui(dir)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_keys_once_and_keep_providers_independent() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        fs::write(
+            dir.join("image-service.json"),
+            r#"{"baseUrl":"https://example.org","credential":"32131416-1111-4111-8111-223456789012","enabled":true}"#,
+        )?;
+        fs::write(
+            dir.join("search-service.json"),
+            r#"{"enabled":false,"provider":"Tavily","mode":"direct","limit":4,"credentials":{"Tavily":"32131416-1111-4111-8111-223456789013","Exa":"32131416-1111-4111-8111-223456789014"}}"#,
+        )?;
+        let mut calls = 0;
+        storage::initialize_with(dir, |_, id| {
+            calls += 1;
+            match id.as_bytes().last()? {
+                b'2' => Some("fixture-private-image".into()),
+                b'3' => Some("fixture-private-search".into()),
+                _ => None, // e.g. the user declined access to the unused provider.
+            }
+        })?;
+        assert_eq!(calls, 3);
+        storage::initialize_with(dir, |_, _| {
+            panic!("must not access keychain after migration")
+        })?;
+        let db = storage::open(dir)?;
+        let mut image = Config::load(dir)?;
+        assert_eq!(image.saved_service(dir, &db)?.key, "fixture-private-image");
+        let mut display = json!({"service":"image","target":image.base_url});
+        assert_eq!(key_display(dir, &display)?, "fixt…mage");
+        display["reveal"] = json!(true);
+        assert_eq!(key_display(dir, &display)?, "fixture-private-image");
+        display["target"] = json!("https://example.net");
+        assert!(key_display(dir, &display).is_err());
+        let search_display = json!({"service":"search","target":"Tavily"});
+        assert_eq!(key_display(dir, &search_display)?, "fixt…arch");
+        assert!(key_display(dir, &json!({"service":"search","target":"Exa","reveal":true})).is_err());
+        image.base_url = "https://example.net".into();
+        assert!(image.saved_service(dir, &db).is_err());
+        let mut search = search::Settings::load(dir)?;
+        assert_eq!(
+            search.saved_service(dir, &db)?.key,
+            "fixture-private-search"
+        );
+        assert!(!search.credentials.contains_key(&Provider::Exa));
+        search.provider = Provider::Exa;
+        assert!(search.saved_service(dir, &db).is_err());
+        let file = fs::read(dir.join("codex-skin.db"))?;
+        assert!(
+            !file
+                .windows(b"fixture-private".len())
+                .any(|w| w == b"fixture-private")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(dir.join("private/vault-v1.key"))?.mode() & 0o777,
+                0o600
+            );
+            fs::remove_file(dir.join("private/vault-v1.key"))?;
+            assert!(Config::load(dir)?.saved_service(dir, &db).is_err());
+            assert!(!dir.join("private/vault-v1.key").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn replace_clear_and_rollback_are_atomic() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        storage::initialize(dir, true)?;
+        let mut gateway = Gateway::default();
+        let mut image = Config {
+            base_url: "https://example.org".into(),
+            credential: "first".into(),
+            ..Default::default()
+        };
+        let seal = |id: &str, scope: &str| vault::seal(dir, id, scope, "fixture-key");
+        let blob = seal("first", &image.scope())?;
+        let reply = dispatch(dir, &mut gateway, Request::Image(image.clone(), Some(blob)))?;
+        assert_eq!(reply["hasKey"], true);
+        assert!(!reply.to_string().contains("fixture-key"));
+        let db = storage::open(dir)?;
+        let count = || {
+            db.query_row("SELECT count(*) FROM credentials", [], |r| {
+                r.get::<_, u32>(0)
+            })
+        };
+        image.credential = "second".into();
+        let mut invalid = seal("second", &image.scope())?;
+        invalid[0] ^= 1;
+        image.enabled = true;
+        assert!(
+            dispatch(
+                dir,
+                &mut gateway,
+                Request::Image(image.clone(), Some(invalid))
+            )
+            .is_err()
+        );
+        assert_eq!(count()?, 1);
+        assert_eq!(
+            Config::load(dir)?.saved_service(dir, &db)?.key,
+            "fixture-key"
+        );
+        image.enabled = false;
+        let blob = seal("second", &image.scope())?;
+        dispatch(dir, &mut gateway, Request::Image(image.clone(), Some(blob)))?;
+        assert_eq!(count()?, 1);
+        assert_eq!(Config::load(dir)?.credential, "second");
+        image.credential.clear();
+        dispatch(dir, &mut gateway, Request::Image(image, None))?;
+        assert_eq!(count()?, 0);
+
+        let mut search = search::Settings::default();
+        for (provider, id) in [(Provider::Tavily, "first"), (Provider::Exa, "second")] {
+            search.provider = provider;
+            search.credentials.insert(provider, id.into());
+            dispatch(
+                dir,
+                &mut gateway,
+                Request::Search(search.clone(), Some(seal(id, provider.scope())?)),
+            )?;
+        }
+        assert_eq!(count()?, 2);
+        search.credentials.remove(&Provider::Tavily);
+        dispatch(dir, &mut gateway, Request::Search(search, None))?;
+        assert_eq!(count()?, 1);
+        assert_eq!(
+            search::Settings::load(dir)?.saved_service(dir, &db)?.key,
+            "fixture-key"
+        );
         Ok(())
     }
 }

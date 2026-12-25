@@ -42,7 +42,7 @@
     }
     [data-cskin-delete-divider] {margin:4px;border-top:1px solid color-mix(in srgb,currentColor 13%,transparent)}
     dialog[data-cskin-delete-confirm] {
-      color:var(--color-text-primary, CanvasText); background:var(--color-surface-elevated-secondary,Canvas);
+      color:var(--color-text-primary, CanvasText); background:var(--cskin-ds-panel-2, Canvas)!important;
       width:min(400px,90vw);margin:auto;padding:22px;border:0;border-radius:16px;box-shadow:0 8px 48px #0004;
       line-height:1.6;font-size:14px;overflow-wrap:anywhere;pointer-events:auto;
     }
