@@ -2770,6 +2770,101 @@ function EnvironmentTime({ isolated }: { isolated: boolean }) {
   );
 }
 
+function GatewayError({ message }: { message?: string }) {
+  if (!message) return null;
+  const detail = message.trim();
+  const code = detail.match(/返回 HTTP (\d{3})/)?.[1];
+  let summary = detail;
+  if (detail.includes("旧版网关") || detail.includes("旧网关退出")) {
+    summary = "请退出 Codex，等待重连";
+  } else if (detail.includes("配置已变化")) {
+    summary = "请重新连接并重启 Codex";
+  } else if (detail.includes("本地网关未就绪")) {
+    summary = "网关未就绪，请重试";
+  } else if (detail.includes("无法读取已保存的密钥")) {
+    summary = "请重新填写密钥";
+  } else if (code) {
+    summary = "服务返回 HTTP " + code;
+  }
+  return <small className="gateway-error" role="alert" title={detail} aria-label={detail}>
+    {summary}
+  </small>;
+}
+
+function ApiKeyField({ service, target, saved, value, onChange, onClear, onError }: {
+  service: "image" | "search";
+  target: string;
+  saved: boolean;
+  value: string;
+  onChange: (value: string) => void;
+  onClear: () => void;
+  onError: (message: string) => void;
+}) {
+  const [visible, reveal] = use(false);
+  const [focused, focus] = use(false);
+  const [hint, setHint] = use("");
+  const [plain, setPlain] = use("");
+  const stored = saved && !value;
+  const id = service + "-key";
+  const label = visible ? "隐藏密钥" : "显示密钥";
+
+  function hide() {
+    reveal(false);
+    setPlain("");
+  }
+
+  useEffect(() => {
+    window.addEventListener("blur", hide);
+    return () => window.removeEventListener("blur", hide);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!stored) return;
+    api<string>("api_key_display", { service, target, reveal: visible })
+      .then((text) => {
+        if (!active) return;
+        if (visible) setPlain(text);
+        else setHint(text);
+      })
+      .catch((e) => {
+        if (!active) return;
+        onError(String(e));
+        hide();
+      });
+    return () => { active = false; };
+  }, [service, target, stored, visible, onError]);
+
+  const n = Math.min(4, Math.floor(value.length / 4));
+  const masked = n ? value.slice(0, n) + "…" + value.slice(-n) : "…";
+  const editing = !!value && focused && !visible;
+  const placeholder = service === "image" ? "输入生图接口密钥" : "输入搜索服务密钥";
+  return (
+    <div className="field-wide">
+      <label htmlFor={id}>{service === "search" ? target + " " : ""}API Key</label>
+      <div className="ext-input image-secret">
+        <KeyRound aria-hidden="true" />
+        <input id={id} autoComplete="off" spellCheck={false} autoCapitalize="none"
+          type={editing ? "password" : "text"}
+          value={visible ? value || plain : editing ? value : ""}
+          placeholder={value ? masked : saved ? hint || "已保存" : placeholder}
+          onFocus={(e) => { focus(true); if (visible && stored) e.target.select(); }}
+          onBlur={() => focus(false)}
+          onChange={(e) => {
+            if (!e.target.value) hide();
+            onChange(e.target.value);
+          }} />
+        <button type="button" title={label} aria-label={label} aria-pressed={visible}
+          onClick={() => visible ? hide() : reveal(true)}>
+          {visible ? <EyeOff /> : <Eye />}
+        </button>
+        {saved && <button type="button" className="remove-key" title="清除已保存的密钥"
+          onClick={onClear}><Trash2 /></button>}
+      </div>
+    </div>
+  );
+}
+
 type ImageConfig = {
   baseUrl: string;
   model: string;
@@ -2791,7 +2886,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   const [saved, setSaved] = use<ImageStatus>();
   const [draft, setDraft] = use<ImageConfig>();
   const [key, setKey] = use("");
-  const [visible, reveal] = use(false);
+  const [revision, refreshKey] = use(0);
   const [models, setModels] = use<string[]>([]);
   const [preview, setPreview] = use("");
   const [busy, setBusy] = use("");
@@ -2802,7 +2897,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
     setSaved(value);
     setDraft(value);
     setKey("");
-    reveal(false);
+    refreshKey((v) => v + 1);
     setError("");
   }
   useEffect(() => {
@@ -2815,7 +2910,10 @@ function ImageService({ isolated }: { isolated: boolean }) {
     const timer = window.setInterval(async () => {
       try {
         const next = await api<ImageStatus>("image_status");
-        if (active) setSaved(next);
+        if (active) {
+          setSaved(next);
+          if (saved.error && !next.error) setError((prev) => prev === saved.error ? "" : prev);
+        }
       } catch (e) {
         if (active) setError(String(e));
       }
@@ -2824,7 +2922,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [saved?.enabled, busy, isolated]);
+  }, [saved?.enabled, saved?.error, busy, isolated]);
 
   function change(patch: Partial<ImageConfig>) {
     if (!draft) return;
@@ -2850,7 +2948,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
         { title: "测试生图", okLabel: "生成", cancelLabel: "取消" },
       ))) return;
       if (action === "image_clear" && !(await confirm(
-        "关闭生图网关并从系统凭据管理器删除已保存的 API Key？",
+        "关闭生图网关并从本地加密存储中删除已保存的 API Key？",
         { title: "清除密钥", okLabel: "清除", cancelLabel: "取消" },
       ))) return;
       if (enable && !saved.running && !(await confirm(
@@ -2888,6 +2986,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
         <div className="ext-heading">
           <ImagePlus />
           <h3>生图工具</h3>
+          <GatewayError message={error || saved?.error} />
           <Toggle label="生图工具" on={!!saved?.enabled}
             set={(on) => run(on ? "image_save" : "image_disable", on)} />
         </div>
@@ -2903,10 +3002,8 @@ function ImageService({ isolated }: { isolated: boolean }) {
             : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
             : "正在等待 Codex 对话。首次启用后请重启 Codex。"}
         </small>
-        {error && <small role="alert">{error}</small>}
         {draft && saved && (
           <>
-            {saved.error && <small role="alert">{saved.error}</small>}
             <div className="image-fields">
               <label className="field-wide">生图 Base URL
                 <span className="ext-input">
@@ -2915,20 +3012,10 @@ function ImageService({ isolated }: { isolated: boolean }) {
                     value={draft.baseUrl} onChange={(e) => change({ baseUrl: e.target.value })} />
                 </span>
               </label>
-              <div className="field-wide">
-                <label htmlFor="image-key">API Key</label>
-                <div className="ext-input image-secret">
-                  <KeyRound aria-hidden="true" />
-                  <input id="image-key" autoComplete="off" spellCheck={false}
-                    type={visible ? "text" : "password"} value={key}
-                    placeholder={hasKey ? "已保存，留空保留" : "输入生图接口密钥"}
-                    onChange={(e) => { setKey(e.target.value); change({}); setModels([]); }} />
-                  <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
-                    {visible ? <EyeOff /> : <Eye />}
-                  </button>
-                  {saved.hasKey && <button className="remove-key" title="清除已保存的密钥" onClick={() => run("image_clear")}><Trash2 /></button>}
-                </div>
-              </div>
+              <ApiKeyField key={revision + ":" + saved.baseUrl + ":" + !!hasKey}
+                service="image" target={saved.baseUrl} saved={!!hasKey} value={key}
+                onChange={(text) => { setKey(text); change({}); setModels([]); }}
+                onClear={() => run("image_clear")} onError={setError} />
               <ExtensionChoice id="image-model" label="生图模型" placeholder="输入或选择模型"
                 value={draft.model} options={models.map((model) => [model, model])}
                 onChange={(model) => change({ model })} />
@@ -2985,7 +3072,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
   const [saved, setSaved] = use<SearchStatus>();
   const [draft, setDraft] = use<SearchConfig>();
   const [key, setKey] = use("");
-  const [visible, reveal] = use(false);
+  const [revision, refreshKey] = use(0);
   const [busy, setBusy] = use("");
   const [error, setError] = use("");
   const [notice, setNotice] = use("");
@@ -2996,14 +3083,17 @@ function SearchService({ isolated }: { isolated: boolean }) {
     const { provider, mode, limit, enabled } = next;
     setDraft({ provider, mode, limit, enabled });
     setKey("");
-    reveal(false);
+    refreshKey((v) => v + 1);
   }
   useEffect(() => {
     let active = true;
     async function refresh() {
       try {
         const next = await api<SearchStatus>("search_status");
-        if (active) saved ? setSaved(next) : load(next);
+        if (active) {
+          saved ? setSaved(next) : load(next);
+          if (saved?.error && !next.error) setError((prev) => prev === saved.error ? "" : prev);
+        }
       } catch (e) {
         if (active) setError(String(e));
       }
@@ -3012,13 +3102,12 @@ function SearchService({ isolated }: { isolated: boolean }) {
     const timer = saved?.enabled && !busy && !isolated
       ? window.setInterval(refresh, 2500) : undefined;
     return () => { active = false; window.clearInterval(timer); };
-  }, [!!saved, saved?.enabled, busy, isolated]);
+  }, [!!saved, saved?.enabled, saved?.error, busy, isolated]);
 
   function change(patch: Partial<SearchConfig>) {
     if (!draft) return;
     if (patch.provider && patch.provider !== draft.provider) {
       setKey("");
-      reveal(false);
     }
     setDraft({ ...draft, ...patch });
     setError("");
@@ -3038,7 +3127,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
         { title: "测试搜索", okLabel: "搜索", cancelLabel: "取消" },
       ))) return;
       if (action === "search_clear" && !(await confirm(
-        "从系统凭据管理器删除 " + name + " 的密钥？" +
+        "从本地加密存储中删除 " + name + " 的密钥？" +
           (name === saved.provider && saved.enabled ? "这会同时关闭联网搜索。" : ""),
         { title: "清除密钥", okLabel: "清除", cancelLabel: "取消" },
       ))) return;
@@ -3074,6 +3163,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
         <div className="ext-heading">
           <Globe />
           <h3>联网搜索</h3>
+          <GatewayError message={error || saved?.error} />
           <Toggle label="联网搜索" on={!!saved?.enabled}
             disabled={!saved?.enabled && !ready}
             set={(on) => run(on ? "search_save" : "search_disable", on)} />
@@ -3087,7 +3177,6 @@ function SearchService({ isolated }: { isolated: boolean }) {
             : !saved.running ? "保存配置以重新连接网关。"
             : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}
         </small>
-        {(error || saved?.error) && <small role="alert">{error || saved?.error}</small>}
         {draft && saved && <>
           <div className="image-fields">
             <ExtensionChoice id="search-mode" label="搜索模式" value={draft.mode}
@@ -3096,20 +3185,10 @@ function SearchService({ isolated }: { isolated: boolean }) {
             <ExtensionChoice id="search-provider" label="搜索服务" value={draft.provider}
               options={[["Tavily", "Tavily"], ["Exa", "Exa"]]}
               onChange={(provider) => change({ provider: provider as SearchConfig["provider"] })} />
-            <div className="field-wide">
-              <label htmlFor="search-key">{draft.provider} API Key</label>
-              <div className="ext-input image-secret">
-                <KeyRound aria-hidden="true" />
-                <input id="search-key" type={visible ? "text" : "password"} value={key}
-                  autoComplete="off" spellCheck={false}
-                  placeholder={hasKey ? "已保存，留空保留" : "输入搜索服务密钥"}
-                  onChange={(e) => { setKey(e.target.value); change({}); }} />
-                <button title={visible ? "隐藏密钥" : "显示新输入的密钥"} onClick={() => reveal(!visible)}>
-                  {visible ? <EyeOff /> : <Eye />}
-                </button>
-                {hasKey && <button className="remove-key" title="清除已保存的密钥" onClick={() => run("search_clear")}><Trash2 /></button>}
-              </div>
-            </div>
+            <ApiKeyField key={revision + ":" + draft.provider + ":" + !!hasKey}
+              service="search" target={draft.provider} saved={!!hasKey} value={key}
+              onChange={(text) => { setKey(text); change({}); }}
+              onClear={() => run("search_clear")} onError={setError} />
             <div className="field-wide">
               <ExtensionChoice id="search-limit" label="搜索结果数量" value={String(draft.limit)}
                 options={Array.from({ length: 10 }, (_, i) => [String(i + 1), (i + 1) + " 条"])}

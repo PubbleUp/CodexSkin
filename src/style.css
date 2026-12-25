@@ -1766,7 +1766,7 @@ html[data-mode="dark"] .extensions-grid {
 .image-service .ext-footer .primary {
   margin-left: auto;
 }
-.image-service fieldset > :is([role="alert"], [role="status"]:not(.gateway-state)) {
+.image-service fieldset > [role="status"]:not(.gateway-state) {
   margin-top: 10px;
   padding: 7px 10px;
   border-radius: 8px;
@@ -1781,9 +1781,21 @@ html[data-mode="dark"] .extensions-grid {
 .environment-time button {
   flex-shrink: 0;
 }
-.image-service [role="alert"] {
+.image-service .ext-heading > :is(svg, h3) {
+  flex: none;
+}
+.image-service .gateway-error {
+  min-width: 0;
+  padding: 1px 7px;
+  border-radius: 6px;
   color: var(--ext-danger);
   background: color-mix(in srgb, var(--ext-danger) 9%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: help;
 }
 .search-preview {
   margin: 0;

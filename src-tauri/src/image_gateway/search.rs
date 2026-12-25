@@ -3,7 +3,6 @@ use anyhow::{anyhow, bail};
 use reqwest::Client;
 use std::{collections::BTreeMap, time::Instant};
 
-pub(super) const FILE: &str = "search-service.json";
 const SERVICE_ID: &str = "com.pubbleup.codexskin.search";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -22,11 +21,11 @@ pub(super) enum Mode {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Settings {
     pub(super) enabled: bool,
-    provider: Provider,
+    pub(super) provider: Provider,
     mode: Mode,
     limit: u8,
     #[serde(default)]
-    credentials: BTreeMap<Provider, String>,
+    pub(super) credentials: BTreeMap<Provider, String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -49,31 +48,39 @@ pub(super) struct Search {
     pub endpoint: Option<String>,
 }
 
-fn credential(id: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(SERVICE_ID, id).context("无法访问系统凭据管理器")
+impl Provider {
+    pub(super) fn scope(self) -> &'static str {
+        match self {
+            Self::Tavily => "search/Tavily",
+            Self::Exa => "search/Exa",
+        }
+    }
 }
 
 impl Settings {
-    pub(super) fn load(dir: &Path) -> Result<Self> {
-        let file = dir.join(FILE);
-        if !file.try_exists()? {
-            return Ok(Self::default());
+    pub(super) fn migrate(
+        &mut self,
+        mut import: impl FnMut(&str, &str, &str) -> Result<Option<String>>,
+    ) -> Result<()> {
+        for (provider, old) in std::mem::take(&mut self.credentials) {
+            if let Some(id) = import(SERVICE_ID, &old, provider.scope())? {
+                self.credentials.insert(provider, id);
+            }
         }
-        Ok(serde_json::from_slice(&fs::read(file)?)?)
+        Ok(())
     }
-    pub(super) fn service(&self, raw: &str) -> Result<Search> {
+    pub(super) fn load(dir: &Path) -> Result<Self> {
+        storage::service(&storage::open(dir)?, SEARCH)
+    }
+    pub(super) fn saved_service(&self, dir: &Path, db: &Connection) -> Result<Search> {
+        let id = self
+            .credentials
+            .get(&self.provider)
+            .context("请填写当前搜索服务的 API Key")?;
+        self.service(&vault::read(dir, db, id, self.provider.scope())?)
+    }
+    fn service(&self, key: &str) -> Result<Search> {
         ensure!((1..=10).contains(&self.limit), "搜索结果数量应为 1 到 10");
-        let key = if raw.is_empty() {
-            let id = self
-                .credentials
-                .get(&self.provider)
-                .context("请填写当前搜索服务的 API Key")?;
-            credential(id)?
-                .get_password()
-                .map_err(|_| anyhow!("读取搜索密钥失败，请重新填写"))?
-        } else {
-            raw.to_owned()
-        };
         ensure!(
             !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()),
             "API Key 格式错误"
@@ -82,7 +89,7 @@ impl Settings {
             mode: self.mode,
             provider: self.provider,
             limit: self.limit,
-            key,
+            key: key.to_owned(),
             #[cfg(test)]
             endpoint: None,
         })
@@ -117,7 +124,6 @@ pub(super) async fn action(
     ensure!(!state.isolated, "隔离模式下不能更改联网搜索");
     let mut cfg = old.clone();
     let mut replacement = None;
-    let mut obsolete = None;
     match op {
         "search_disable" => cfg.enabled = false,
         "search_clear" => {
@@ -125,13 +131,17 @@ pub(super) async fn action(
             if provider == cfg.provider {
                 cfg.enabled = false;
             }
-            obsolete = cfg.credentials.remove(&provider);
+            cfg.credentials.remove(&provider);
         }
         "search_test" | "search_save" => {
             cfg = serde_json::from_value(data["config"].clone()).context("搜索配置无效")?;
             cfg.credentials = old.credentials.clone();
             let key = data["key"].as_str().unwrap_or_default().trim();
-            let service = cfg.service(key)?;
+            let service = if key.is_empty() {
+                cfg.saved_service(dir, &storage::open(dir)?)?
+            } else {
+                cfg.service(key)?
+            };
             if op == "search_test" {
                 drop(guard);
                 let start = Instant::now();
@@ -146,27 +156,13 @@ pub(super) async fn action(
             }
             if !key.is_empty() {
                 let id = uuid::Uuid::new_v4().to_string();
-                credential(&id)?
-                    .set_password(key)
-                    .map_err(|_| anyhow!("无法将搜索密钥写入系统凭据管理器"))?;
-                obsolete = cfg.credentials.insert(cfg.provider, id.clone());
-                replacement = Some(id);
+                replacement = Some(vault::seal(dir, &id, cfg.provider.scope(), key)?);
+                cfg.credentials.insert(cfg.provider, id);
             }
         }
         _ => bail!("未知搜索操作"),
     }
-    let saved = gateway.apply(dir, Request::Search(cfg.clone())).await;
-    if let Some(id) = if saved.is_ok() { obsolete } else { replacement }
-        && Settings::load(dir).is_ok_and(|cfg| !cfg.credentials.values().any(|value| value == &id))
-        && let Ok(entry) = credential(&id)
-    {
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(_) if saved.is_ok() => bail!("设置已更新，系统凭据管理器未能删除旧密钥"),
-            Err(_) => {}
-        }
-    }
-    saved
+    gateway.apply(dir, Request::Search(cfg, replacement)).await
 }
 
 #[derive(Default)]
