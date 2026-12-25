@@ -1,8 +1,6 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "macos")]
 // Adapted for Codex Skin from CodexPlusPlus (AGPL-3.0-only), 2026 PubbleUp.
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 /// Electron 固定外观后，页面的 prefers-color-scheme 不一定反映 Windows 应用模式。

@@ -25,49 +25,99 @@
     const px = value + 'px';
     if (el.style.getPropertyValue(name) !== px) el.style.setProperty(name, px);
   }
+  const hosts = new Map();
+  const widths = new WeakMap();
+  const layout = '[class~="group/thread-scroll-layout"],.thread-scroll-container,.thread-composer-column';
+  const candidates = [body, footer, layout].join(",");
+  let discover = true;
   function align() {
     frame = 0;
-    const active = new Set();
-    for (const content of document.querySelectorAll(body)) {
-      const host = content.closest('[class~="group/thread-scroll-layout"]') || content.closest('.thread-scroll-container')?.parentElement;
-      if (!host || !content.offsetWidth) continue;
-      const composer = [...host.querySelectorAll(footer)].find(el => el.offsetWidth && el !== content);
-      if (!composer) continue;
-      for (const el of [content, composer]) {
-        if (!nodes.has(el)) {
-          el.dataset.cskinChat = el === content ? 'body' : 'composer';
-          nodes.add(el);
-          resize.observe(el);
-        }
-        active.add(el);
+    if (document.hidden) return;
+    if (discover) {
+      discover = false;
+      hosts.clear();
+      for (const content of document.querySelectorAll(body)) {
+        const host = content.closest('[class~="group/thread-scroll-layout"]') || content.closest('.thread-scroll-container')?.parentElement;
+        if (host) hosts.set(content, [...host.querySelectorAll(footer)].filter(el => el !== content));
       }
-      // Measure the visible composer, including native sidebar shifts and scrollbar gutters.
-      const target = composer.getBoundingClientRect();
-      set(content, '--cskin-chat-limit', target.width);
+    }
+    const active = new Set();
+    const measurements = [];
+    for (const [content, footers] of hosts) {
       const rect = content.getBoundingClientRect();
-      const previous = parseFloat(content.style.getPropertyValue('--cskin-chat-offset')) || 0;
-      set(content, '--cskin-chat-offset', previous + target.left - rect.left + (target.width - rect.width) / 2);
+      if (!rect.width) continue;
+      for (const composer of footers) {
+        const target = composer.getBoundingClientRect();
+        if (!target.width) continue;
+        const previous = parseFloat(content.style.getPropertyValue('--cskin-chat-offset')) || 0;
+        measurements.push({content, composer, width:target.width, offset:previous + target.left - rect.left + (target.width - rect.width) / 2});
+        active.add(content);
+        active.add(composer);
+        break;
+      }
     }
     for (const el of nodes) if (!active.has(el)) {
       resize.unobserve(el);
+      widths.delete(el);
       release(el);
     }
+    for (const {content, composer, width, offset} of measurements) {
+      const fresh = !nodes.has(composer);
+      for (const el of [content,composer]) {
+        if (nodes.has(el)) continue;
+        el.dataset.cskinChat = el === content ? 'body' : 'composer';
+        nodes.add(el);
+        resize.observe(el);
+      }
+      if (!fresh) set(content, '--cskin-chat-limit', width);
+      set(content, '--cskin-chat-offset', offset);
+    }
   }
-  function schedule() { if (!frame) frame = requestAnimationFrame(align); }
-  const resize = new ResizeObserver(schedule);
-  const changes = new MutationObserver(records => {
-    if (records.some(r => r.type === 'childList' || !nodes.has(r.target))) schedule();
+  function schedule() { if (!frame && !document.hidden) frame = requestAnimationFrame(align); }
+  const resize = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const width = entry.contentRect.width;
+      if (widths.get(entry.target) !== width) {
+        widths.set(entry.target,width);
+        schedule();
+      }
+    }
   });
-  changes.observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:['style','hidden']});
+  function transition(event) {
+    if (event.target.matches(layout) || [...nodes].some(el => event.target.contains(el))) schedule();
+  }
+  const changes = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "attributes") {
+        if (record.attributeName === "style") {
+          if (!nodes.has(record.target) && [...nodes].some(el => record.target.contains(el))) schedule();
+          continue;
+        }
+        discover = true;
+      } else {
+        for (const list of [record.addedNodes,record.removedNodes]) {
+          for (const node of list) {
+            if (node.nodeType === 1 && (nodes.has(node) || node.matches(candidates) ||
+                (node.firstElementChild && node.querySelector(candidates)))) discover = true;
+          }
+        }
+      }
+      if (discover) { schedule(); break; }
+    }
+  });
+  changes.observe(document.body, {childList:true, subtree:true, attributeFilter:['style','hidden','data-app-shell-active-page','data-thread-user-message-navigation-content']});
   window.addEventListener('resize', schedule);
-  document.addEventListener('transitionend', schedule, true);
+  document.addEventListener('visibilitychange', schedule);
+  document.addEventListener('transitionend', transition, true);
   function stop() {
     clearTimeout(timer);
     cancelAnimationFrame(frame);
     changes.disconnect();
     resize.disconnect();
     window.removeEventListener('resize', schedule);
-    document.removeEventListener('transitionend', schedule, true);
+    document.removeEventListener('transitionend', transition, true);
+    document.removeEventListener('visibilitychange', schedule);
+    hosts.clear();
     nodes.forEach(release);
     style.remove();
     delete window.__cskinChat;
@@ -75,8 +125,10 @@
   function beat() {
     clearTimeout(timer);
     timer = setTimeout(stop, lease);
-    if (!style.isConnected) document.head.append(style);
-    align();
+    if (!style.isConnected) {
+      document.head.append(style);
+      align();
+    }
     return true;
   }
   window.__cskinChat = {width, beat, stop};

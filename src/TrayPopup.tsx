@@ -49,21 +49,25 @@ export function TrayPopup() {
     [confirming, setConfirming] = useState<string>(),
     [launching, setLaunching] = useState("");
   const root = useRef<HTMLDivElement>(null);
-  const request = useRef(0);
+  const request = useRef<Promise<string | null> | null>(null);
   const checkTarget = async () => {
-    const ticket = ++request.current;
+    if (request.current) return;
+    const probe = call<string | null>("tray_target");
+    request.current = probe;
     try {
-      const id = await call<string | null>("tray_target");
-      if (ticket !== request.current) return;
+      const id = await probe;
+      if (probe !== request.current) return;
       setTarget(id);
       setCheckFailed(false);
       setConfirming((prev) => (prev === id ? prev : undefined));
     } catch (e) {
-      if (ticket !== request.current) return;
+      if (probe !== request.current) return;
       setTarget(undefined);
       setCheckFailed(true);
       setConfirming(undefined);
       error(String(e));
+    } finally {
+      if (request.current === probe) request.current = null;
     }
   };
   useEffect(() => {
@@ -115,9 +119,7 @@ export function TrayPopup() {
     };
     const subscriptions = [
       listen<boolean>("popup-refresh", (e) => {
-        ++request.current;
         setConfirming(undefined);
-        setTarget(undefined);
         setCheckFailed(false);
         setMenu(e.payload);
         void refresh(true);
@@ -183,7 +185,7 @@ export function TrayPopup() {
       setConfirming(target);
       return;
     }
-    ++request.current;
+    request.current = null;
     setConfirming(undefined);
     setLaunching(target ? "正在重启 Codex…" : "正在启动 Codex…");
     busy(true);
@@ -195,6 +197,7 @@ export function TrayPopup() {
     } catch (e) {
       error(String(e));
     } finally {
+      request.current = null;
       await checkTarget();
       setLaunching("");
       busy(false);

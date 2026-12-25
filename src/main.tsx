@@ -62,7 +62,6 @@ import {
   Link2,
   KeyRound,
 } from "lucide-react";
-import shortcutFromEvent from "../runtime/shortcut.js";
 import "./style.css";
 type Dict = Record<string, any>;
 const logStyles = ["formal", "friendly", "playful"];
@@ -167,6 +166,7 @@ const zones: Dict = {
   progress: "过程回复",
   command: "命令执行",
   composer: "输入框",
+  overlay: "输入框附框",
   code: "代码块",
 };
 const labels: Dict = {
@@ -223,6 +223,16 @@ function colorHex(c: string) {
       .map((v) => v.toString(16).padStart(2, "0"))
       .join("")
   );
+}
+function overlayFallbacks(c: Dict): Dict {
+  return {
+    Bg: c.panelAlt,
+    Text: c.text,
+    Muted: c.muted,
+    Border: c.line,
+    HoverBg: colorHex(`color-mix(in srgb,${c.accent} 9%,${c.panelAlt})`),
+    SelectedBg: colorHex(`color-mix(in srgb,${c.accent} 16%,${c.panelAlt})`),
+  };
 }
 const railFields = {
   Marker: "常态标记",
@@ -393,7 +403,7 @@ function transparency(theme: Dict, key: string): number {
   )
     return transparency(theme, "replyBg");
   if (key.endsWith("Border") && !theme.areas?.[key]) {
-    if (key === "railPreviewBorder") return 0;
+    if (key === "railPreviewBorder" || key === "overlayBorder") return 0;
     if (key === "progressBorder" && theme.areas?.replyBorder)
       return transparency(theme, "replyBorder");
     return key === "commandBorder" ? 84 : 82;
@@ -410,7 +420,7 @@ function transparency(theme: Dict, key: string): number {
     return Math.round(100 * (1 - parseInt(a, 16) / 255));
   }
   if (area) {
-    if (color || key === "railPreviewBg" || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
+    if (color || key === "overlayBg" || key === "railPreviewBg" || key.endsWith("HoverBg") || key.endsWith("SelectedBg"))
       return 0;
     if (key === "summaryBg") return 100;
     return transparency(
@@ -506,10 +516,14 @@ function Preview({
   theme: t,
   src,
   colors: c,
+  showOverlay,
+  toggleOverlay,
 }: {
   theme: Dict;
   src: string;
   colors: Dict;
+  showOverlay?: boolean;
+  toggleOverlay?: () => void;
 }) {
   const [focused, setFocused] = use(false);
   const w = t.wall || {},
@@ -562,6 +576,9 @@ function Preview({
       backdropFilter: `blur(${area[zone + "Blur"] ?? (progress ? 20 : 18)}px)`,
     };
   };
+  const overlay = overlayFallbacks(c);
+  const overlayPaint = (key: string) =>
+    paint(t, "overlay" + key, area["overlay" + key] || overlay[key]);
   const state = focused ? "composerFocus" : "composerBlur";
   const composerStyle = {
     ...surface("composer"),
@@ -679,6 +696,21 @@ function Preview({
             ))}
           </div>
           <footer style={composerStyle}>
+            {showOverlay && (
+              <div className="preview-overlay" style={{
+                color: area.overlayText || overlay.Text,
+                background: overlayPaint("Bg"),
+                borderColor: overlayPaint("Border"),
+                borderRadius: area.overlayRadius ?? 14,
+                backdropFilter: `blur(${area.overlayBlur ?? 24}px)`,
+                "--overlay-hover": overlayPaint("HoverBg"),
+                "--overlay-selected": overlayPaint("SelectedBg"),
+              } as React.CSSProperties}>
+                <div style={{ color: area.overlayMuted || overlay.Muted }}>添加</div>
+                <div className="selected">@ 文件和文件夹</div>
+                <div>$ 技能</div>
+              </div>
+            )}
             <button
               type="button"
               className="preview-focus"
@@ -690,6 +722,12 @@ function Preview({
               <RefreshCw />
               {focused ? "聚焦" : "失焦"}
             </button>
+            {toggleOverlay && (
+              <button type="button" className="preview-focus" aria-pressed={showOverlay}
+                aria-label="切换输入框附框预览" onClick={toggleOverlay}>
+                <Menu /> 附框
+              </button>
+            )}
             <ArrowUp size={19} style={{ background: c.accent }} />
           </footer>
         </article>
@@ -713,6 +751,7 @@ const zoneIcons: Record<string, typeof PanelLeft> = {
   progress: MessageSquare,
   command: SquareTerminal,
   composer: TextCursorInput,
+  overlay: Menu,
   code: SquareTerminal,
 };
 function EditorTools({
@@ -999,6 +1038,7 @@ function App() {
   }>({ theme: {}, src: "", palette: {} });
   const [comparing, compare] = use(false);
   const [destination, jump] = use<string>();
+  const [showOverlay, setShowOverlay] = use(false);
   const formRef = useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     if (!destination || tab !== 1 || page !== 2) return;
@@ -1101,6 +1141,8 @@ function App() {
             ...config.areas,
             progressRadius: 9,
             commandBlur: 4,
+            overlayRadius: 12,
+            overlayBlur: 8,
             commandSuccessText: "#18a456",
             commandFailureText: "#cc4433",
             summaryBg: "#224466",
@@ -1123,6 +1165,8 @@ function App() {
             replyBg: 63,
             progressBg: 32,
             commandBorder: 71,
+            overlayBg: 6,
+            overlayBorder: 25,
             menuSelectedBg: 100,
             composerFocusBg: 21,
             composerBlurBg: 68,
@@ -1267,6 +1311,7 @@ function App() {
   const area = draft.areas || {},
     photo = draft.companion || {};
   const railPalette = railFallbacks(colors);
+  const overlayPalette = overlayFallbacks(colors);
   useEffect(() => {
     document.documentElement.dataset.mode =
       p.appearance === "auto" ? (dark ? "dark" : "light") : p.appearance;
@@ -1997,6 +2042,8 @@ function App() {
                     className={page === 2 ? "editor-preview-viewport" : undefined}
                   >
                     <Preview
+                      showOverlay={page === 2 && showOverlay}
+                      toggleOverlay={page === 2 ? () => setShowOverlay(!showOverlay) : undefined}
                       theme={comparing ? originalView.theme : draft}
                       colors={comparing ? originalColors : colors}
                       src={comparing ? originalView.src : src}
@@ -2027,6 +2074,7 @@ function App() {
                     setColor={setBaseColor}
                     notify={toast}
                     jump={(key) => {
+                      setShowOverlay(key === "overlay");
                       section(1);
                       jump(key);
                     }}
@@ -2093,12 +2141,14 @@ function App() {
                             className="editor-zone"
                             key={k}
                             data-zone={k}
+                            onFocus={() => setShowOverlay(k === "overlay")}
                             tabIndex={-1}
                           >
                             <h4>{zones[k]}</h4>
                             {Object.entries(k === "rail" ? railFields : {
                               Bg: k === "composer" ? "通用背景" : "背景",
                               Text: "文字",
+                              ...(k === "overlay" ? { Muted: "次级文字" } : {}),
                               Border: k === "composer" ? "通用边框" : "边框",
                               ...(k === "command"
                                 ? {
@@ -2106,7 +2156,7 @@ function App() {
                                     FailureText: "失败文字",
                                   }
                                 : {}),
-                              ...(["sidebar", "nav", "menu"].includes(k)
+                              ...(["sidebar", "nav", "menu", "overlay"].includes(k)
                                 ? { HoverBg: "悬停", SelectedBg: "选中" }
                                 : {}),
                             }).map(([key, label]) => (
@@ -2118,13 +2168,15 @@ function App() {
                                   key.endsWith("Bg") ||
                                   (k === "rail" && key === "PreviewBorder") ||
                                   (key === "Border" &&
-                                    ["progress", "command"].includes(k))
+                                    ["progress", "command", "overlay"].includes(k))
                                     ? alphaControl(k + key, zones[k] + label)
                                     : undefined
                                 }
                                 fallback={
                                   k === "rail"
                                     ? railPalette[key]
+                                    : k === "overlay"
+                                    ? overlayPalette[key]
                                     : k === "progress" && area["reply" + key]
                                     ? area["reply" + key]
                                     : key.endsWith("Text") && key !== "Text"
@@ -2154,19 +2206,14 @@ function App() {
                                 }
                               />
                             ))}
-                            {["progress", "command"].includes(k) &&
+                            {["progress", "command", "overlay"].includes(k) &&
                               ["Radius", "Blur"].map((prop) => {
                                 const field = k + prop;
                                 const label =
                                   prop === "Radius" ? "圆角" : "模糊";
-                                const fallback =
-                                  prop === "Radius"
-                                    ? k === "progress"
-                                      ? 18
-                                      : 14
-                                    : k === "progress"
-                                      ? 20
-                                      : 18;
+                                const fallback = prop === "Radius"
+                                  ? (k === "progress" ? 18 : 14)
+                                  : ({ progress: 20, command: 18, overlay: 24 }[k] ?? 18);
                                 const set = (value?: number) =>
                                   edit({
                                     ...draft,
@@ -2518,30 +2565,15 @@ function App() {
                   set={(session_delete) => settings({ session_delete }, true)}
                 />
               </div>
-              <small>选中侧栏会话后，按快捷键打开删除确认。</small>
-              <div className="shortcut-panel">
-                {p.session_delete ? (
-                  <DeleteShortcut
-                    value={p.session_delete_shortcut || "Delete"}
-                    save={(session_delete_shortcut) => settings({ session_delete_shortcut }, true)}
-                  />
-                ) : (
-                  <>
-                    <small>当前快捷键</small>
-                    <kbd>{(p.session_delete_shortcut || "Delete").split("+").join(" + ")}</kbd>
-                    <small>开启后可录制新的快捷键</small>
-                  </>
-                )}
-              </div>
-              <small>单击会话标题，或用键盘将焦点移到会话上，再按快捷键。</small>
+              <small>右键具体项目可删除该项目的会话，右键「项目」标题可清空所有项目的会话。</small>
               <div className="ext-note">
                 <Info />
                 <div>
-                  <small>Codex 会在永久删除前要求确认。</small>
+                  <small>包含已归档会话，跳过运行中或等待操作的会话。永久删除前会显示数量并要求确认。</small>
                   {p.session_delete && (
                     <small role="status">
                       {status.deleteWindows
-                        ? `当前有 ${status.deleteRows ?? 0} 条会话支持删除。`
+                        ? "项目右键菜单已启用。"
                         : status.total
                           ? "等待 Codex 加载原生删除功能。"
                           : "等待连接 Codex 窗口。"}
@@ -2583,7 +2615,7 @@ function App() {
             </Row>
             <Row
               title="关闭窗口后常驻"
-              desc="关闭窗口后皮肤继续生效。请从 Windows 系统托盘或 macOS 右上角菜单栏打开 Codex Skin，选择「恢复外观并退出」结束程序。"
+              desc="关闭窗口后皮肤继续生效。请从 Windows 系统托盘或 macOS 右上角菜单栏打开 Codex Skin，选择「恢复外观并退出」关闭皮肤。若 Codex 仍在运行，已启用的网关会在后台继续服务，直到 Codex 完全退出。"
             >
               <span>始终开启</span>
             </Row>
@@ -2685,58 +2717,6 @@ import { TrayPopup } from "./TrayPopup";
 createRoot(document.getElementById("root")!).render(
   location.search.includes("tray=1") ? <TrayPopup /> : <App />,
 );
-
-function DeleteShortcut({ value, save }: { value: string; save: (key: string) => Promise<void> }) {
-  const [recording, record] = use(false);
-  const [saving, setSaving] = use(false);
-  useEffect(() => {
-    if (!recording) return;
-    const cancel = () => record(false);
-    window.addEventListener("blur", cancel);
-    return () => window.removeEventListener("blur", cancel);
-  }, [recording]);
-
-  async function bind(next: string) {
-    record(false);
-    if (next === value) return;
-    setSaving(true);
-    try {
-      await save(next);
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <>
-      <small>{recording ? "按 Esc 取消录制" : "点击快捷键重新录制"}</small>
-      <button
-        type="button"
-        aria-label="录制删除快捷键"
-        aria-pressed={recording}
-        disabled={saving}
-        onClick={(event) => {
-          event.currentTarget.focus();
-          record(true);
-        }}
-        onBlur={() => record(false)}
-        onKeyDown={(event) => {
-          if (!recording) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.repeat || event.nativeEvent.isComposing) return;
-          if (event.key === "Escape") return record(false);
-          const next = shortcutFromEvent(event.nativeEvent);
-          if (next) void bind(next);
-        }}
-      >
-        {recording ? "请按下快捷键…" : value.split("+").join(" + ")}
-      </button>
-      <button type="button" className="reset-shortcut" disabled={saving || value === "Delete"} onClick={() => bind("Delete")}>
-        <RotateCcw />恢复默认
-      </button>
-    </>
-  );
-}
 
 function EnvironmentTime({ isolated }: { isolated: boolean }) {
   const [omitted, setOmitted] = use<boolean>();
@@ -2875,7 +2855,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
       ))) return;
       if (enable && !saved.running && !(await confirm(
         "Codex Skin 将修改 Codex 的 config.toml，让当前供应商的请求经过本机网关。原生生图的提示词和参考图将发往 " +
-          draft.baseUrl + "，对话转发至原服务。请保持 Codex Skin 运行，启停后重启 Codex。",
+          draft.baseUrl + "，对话转发至原服务。启停生图工具后请重启 Codex。退出皮肤后，网关会继续运行到 Codex 关闭。",
         { title: "启用原生生图", okLabel: "保存并启用", cancelLabel: "取消" },
       ))) return;
       const data = { config: { ...draft, enabled: enable }, key };
@@ -3065,7 +3045,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
       if (action === "search_save" && enabled && (!saved.running || saved.provider !== name) &&
         !(await confirm(
           "Codex Skin 会临时修改 config.toml，让第三方 Responses 对话经过本机 HTTP 网关。搜索时会把模型生成的关键词和搜索限制发送至 " +
-          name + "，可能消耗额度。请保持 Codex Skin 运行，首次启用后重启 Codex。",
+          name + "，可能消耗额度。首次启用后请重启 Codex。退出皮肤后，网关会继续运行到 Codex 关闭。",
           { title: "启用联网搜索", okLabel: "保存并启用", cancelLabel: "取消" },
         ))) return;
       const data = { config: { ...draft, enabled }, key: action === "search_save" || action === "search_test" ? key : "" };

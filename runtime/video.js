@@ -8,7 +8,7 @@
   video.tabIndex = -1;
   video.preload = "metadata";
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const selector = 'main:is([data-app-shell-main-surface],.main-surface,[class*="_MainContentSurface_"]):not([data-app-shell-active-page="false"] *)';
+  const selector = 'main:is([data-app-shell-main-surface],.main-surface,[class*="_MainContentSurface_"]):not([data-app-shell-active-page="false"],[data-app-shell-active-page="false"] *)';
   let host;
   let disposed = false;
   const detach = () => {
@@ -29,7 +29,21 @@
     else if (video.paused) video.play().catch(() => {});
   };
   const observer = new MutationObserver((records) => {
-    if (!host?.isConnected || !video.isConnected || records.some((record) => record.type === "attributes")) sync();
+    if ((host && !host.isConnected) || records.some(record => record.type === "attributes")) return sync();
+    const off = document.documentElement.dataset.cskinTaskMode === "off";
+    if (host && !off) {
+      if (!video.isConnected) sync();
+      return;
+    }
+    const relevant = host ? '[data-composer-placement="home"]' : "main";
+    for (const record of records) {
+      for (const list of [record.addedNodes, record.removedNodes]) {
+        for (const node of list) {
+          if (node.nodeType === 1 && node !== video &&
+              (node.matches(relevant) || (node.firstElementChild && node.querySelector(relevant)))) return sync();
+        }
+      }
+    }
   });
   const cleanup = () => {
     if (disposed) return;
@@ -45,7 +59,7 @@
   };
   const previousCleanup = runtime.cleanup;
   runtime.cleanup = (...args) => { cleanup(); return previousCleanup?.apply(runtime, args); };
-  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-app-shell-active-page"] });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-app-shell-active-page", "data-composer-placement", "data-app-shell-main-surface"] });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-cskin-task-mode"] });
   document.addEventListener("visibilitychange", sync);
   motion.addEventListener("change", sync);
