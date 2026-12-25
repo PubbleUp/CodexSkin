@@ -846,7 +846,18 @@ fn main() {
  })
  .on_window_event(|w,event|{
     match event {
-        tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{if std::env::var_os("CODEX_SKIN_SMOKE").is_none() || !w.state::<Store>().isolated {let _=w.hide();}}
+        tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{
+            // AppKit can deliver a previous blur after the popup has regained focus.
+            #[cfg(target_os = "macos")]
+            if w.is_focused().unwrap_or(false) {
+                return;
+            }
+            #[cfg(not(target_os = "macos"))]
+            if std::env::var_os("CODEX_SKIN_SMOKE").is_some() && w.state::<Store>().isolated {
+                return;
+            }
+            let _=w.hide();
+        }
         tauri::WindowEvent::CloseRequested {api,..}=>{
             api.prevent_close();
             let _=w.hide();
