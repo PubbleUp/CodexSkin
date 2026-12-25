@@ -34,6 +34,7 @@ fn independent_features_and_crash_recovery() -> Result<()> {
         let changed = fs::read_to_string(&path)?;
         assert_eq!(changed.contains("supports_websockets = false"), search);
         assert_eq!(changed.contains("image_generation = true"), image);
+        assert_eq!(changed.contains("image_generation_animation = true"), image);
         assert_eq!(changed.matches("/codex-skin/").count(), 1);
         drop(route);
         Route::recover(dir, &path)?;

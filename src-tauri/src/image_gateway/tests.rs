@@ -104,20 +104,37 @@ experimental_bearer_token = "test-chat-only"
     Ok(())
 }
 
+// Two one-pixel frames with different colors.
+const GIF: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\xff\
+    \x21\xf9\x04\0\x14\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\
+    \x21\xf9\x04\0\x14\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02\x4c\x01\0;";
+
 #[tokio::test]
 #[ignore = "requires a local Codex CLI; uses loopback fixtures only"]
 async fn native_image_tool_roundtrip() -> Result<()> {
+    native_image_roundtrip(false).await?;
+    native_image_roundtrip(true).await
+}
+
+async fn native_image_roundtrip(animated: bool) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     let file = dir.join("config.toml");
-    let images = serve(Router::new().route("/v1/images/generations",post(|headers: HeaderMap, Json(req):Json<Value>| async move {
+    let images = serve(Router::new().route("/v1/images/generations",post(move |headers: HeaderMap, Json(req):Json<Value>| async move {
         assert_eq!(headers["authorization"], "Bearer fixture-image");
         assert!(!headers.contains_key(route::ACTOR));
-        assert_eq!(req, json!({
+        let mut expected = json!({
             "model":"gpt-image-2.6-sunburst","prompt":"red star",
             "size":"auto","quality":"auto","background":"opaque"
-        }));
-        Json(json!({"created":1,"data":[{"b64_json":STANDARD.encode(include_bytes!("../../icons/icon.png"))}]}))
+        });
+        if animated {
+            expected["output_format"] = json!("gif");
+            expected["frame_count"] = json!(2);
+            expected["frame_duration_ms"] = json!(200);
+        }
+        assert_eq!(req, expected);
+        let bytes = if animated { GIF } else { include_bytes!("../../icons/icon.png") };
+        Json(json!({"created":1,"data":[{"b64_json":STANDARD.encode(bytes)}]}))
     }))).await?;
     let complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let received = complete.clone();
@@ -127,7 +144,9 @@ async fn native_image_tool_roundtrip() -> Result<()> {
             assert_eq!(headers["authorization"],"Bearer fixture-chat");
             assert!(!headers.contains_key(route::ACTOR));
             let tools = body["tools"].as_array().unwrap();
-            assert!(tools.iter().any(|t| t["name"]=="image_gen" && t["tools"][0]["name"]=="imagegen"));
+            let tool = &tools.iter().find(|t| t["name"]=="image_gen").unwrap()["tools"][0];
+            assert_eq!(tool["name"], "imagegen");
+            assert!(tool["parameters"]["properties"].get("gif").is_some());
             let second = body["input"].as_array().unwrap().iter().any(|i| i["type"]=="function_call_output");
             let item = if second {
                 let has_image = body["input"].as_array().unwrap().iter().any(|i|
@@ -135,7 +154,11 @@ async fn native_image_tool_roundtrip() -> Result<()> {
                 received.store(has_image,std::sync::atomic::Ordering::SeqCst);
                 json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]})
             } else {
-                json!({"type":"function_call","namespace":"image_gen","name":"imagegen","call_id":"test1","arguments":json!({"prompt":"red star","transparent_background":false}).to_string()})
+                let mut args = json!({"prompt":"red star","transparent_background":false});
+                if animated {
+                    args["gif"] = json!({"frame_count":2,"frame_duration_ms":200});
+                }
+                json!({"type":"function_call","namespace":"image_gen","name":"imagegen","call_id":"test1","arguments":args.to_string()})
             };
             let id=if second {"r2"} else {"r1"};
             let events=[
@@ -176,6 +199,8 @@ experimental_bearer_token = "fixture-chat"
     );
     cmd.current_dir(dir)
         .env_clear()
+        .env("CODEX_HOME", dir)
+        .env("HOME", dir)
         .env(
             "SystemRoot",
             std::env::var_os("SystemRoot").unwrap_or_default(),
@@ -219,8 +244,33 @@ experimental_bearer_token = "fixture-chat"
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(monitor.lock().unwrap().count, 1);
+    assert_eq!(monitor.lock().unwrap().last.contains("多帧 GIF"), animated);
     assert!(complete.load(std::sync::atomic::Ordering::SeqCst));
     Route::recover(dir, &file)?;
+    Ok(())
+}
+
+#[test]
+fn animation_setting_survives_gateway_recovery() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let file = dir.join("config.toml");
+    for setting in ["true", "false"] {
+        let initial = format!("[features]\nimage_generation_animation = {setting} # user\n");
+        fs::write(&file, &initial)?;
+        Route::install(dir, &file, 9012, false)?;
+        assert!(fs::read_to_string(&file)?.contains(&initial));
+        Route::recover(dir, &file)?;
+        assert_eq!(fs::read_to_string(&file)?, initial);
+    }
+    let initial = "[features]\nimage_generation = true\n";
+    fs::write(&file, initial)?;
+    Route::install(dir, &file, 9012, false)?;
+    let changed = fs::read_to_string(&file)?;
+    assert!(changed.contains("image_generation_animation = true"));
+    fs::write(&file, changed.replace("animation = true", "animation = false"))?;
+    Route::recover(dir, &file)?;
+    assert_eq!(fs::read_to_string(&file)?, format!("{initial}image_generation_animation = false\n"));
     Ok(())
 }
 
@@ -315,6 +365,40 @@ fn image_service_resolves_bare_hosts_and_explicit_paths() -> Result<()> {
 }
 
 #[tokio::test]
+async fn gif_test_preserves_frames_and_rejects_static_results() -> Result<()> {
+    let mut still = GIF[..42].to_vec();
+    still.push(b';');
+    for (bytes, expected) in [
+        (GIF, ""),
+        (&still[..], "单帧 GIF"),
+        (&include_bytes!("../../icons/icon.png")[..], "image/png"),
+    ] {
+        let encoded = STANDARD.encode(bytes);
+        let response = json!({"data":[{"b64_json":encoded}]});
+        let images = serve(Router::new().route(
+            "/v1/images/generations",
+            post(move |Json(body): Json<Value>| async move {
+                assert_eq!(body["output_format"], "gif");
+                Json(response)
+            }),
+        )).await?;
+        let service = Config {
+            base_url: images,
+            model: "gpt-image-2.6-sunburst".into(),
+            ..Default::default()
+        }.service("fixture-image")?;
+        let result = proxy::test_image(&service, true).await;
+        if expected.is_empty() {
+            assert_eq!(result?, format!("data:image/gif;base64,{encoded}"));
+        } else {
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_defaults_match_direct_test_and_preserve_errors() -> Result<()> {
     let images = serve(Router::new().route(
         "/v1/images/generations",
@@ -369,7 +453,7 @@ async fn native_defaults_match_direct_test_and_preserve_errors() -> Result<()> {
     };
     let service = Arc::new(config.service("fixture-image")?);
     let http = proxy::client()?;
-    let direct = proxy::test_image(&service).await?;
+    let direct = proxy::test_image(&service, false).await?;
     let target = Arc::new(Mutex::new(Services{image:Some(service),search:None}));
     let monitor = proxy::Monitor::default();
     let router = proxy::router(&route, http.clone(), target, monitor.clone());
@@ -388,7 +472,7 @@ async fn native_defaults_match_direct_test_and_preserve_errors() -> Result<()> {
         .error_for_status()?
         .json::<Value>()
         .await?;
-    assert_eq!(native, direct);
+    assert_eq!(direct, format!("data:image/png;base64,{}", native["data"][0]["b64_json"].as_str().unwrap()));
     let blocked = send().json(&json!({"prompt":"policy"})).send().await?;
     assert_eq!(blocked.status(), StatusCode::BAD_REQUEST);
     let message = blocked.text().await?;
@@ -416,6 +500,11 @@ async fn separates_image_and_chat_traffic() -> Result<()> {
         assert_eq!(body["model"], "test-model");
         assert_eq!(body["quality"], "high");
         assert_eq!(body["size"], "1024x1024");
+        if body["prompt"] == "animate" {
+            assert_eq!(body["output_format"], "gif");
+            assert_eq!(body["frame_count"], 4);
+            assert_eq!(body["frame_duration_ms"], 250);
+        }
         Json(
             json!({"data":[{"b64_json": STANDARD.encode(include_bytes!("../../icons/icon.png"))}]}),
         )
@@ -502,6 +591,17 @@ async fn separates_image_and_chat_traffic() -> Result<()> {
     );
     assert!(monitor.lock().unwrap().chat);
     assert_eq!(monitor.lock().unwrap().count, 2);
+    let fallback: Value = send("images/edits")
+        .json(&json!({
+            "prompt":"animate", "output_format":"gif","frame_count":4,"frame_duration_ms":250
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(fallback["data"][0]["b64_json"], STANDARD.encode(include_bytes!("../../icons/icon.png")));
+    assert!(monitor.lock().unwrap().last.contains("image/png"));
     *target.lock().unwrap() = Services::default();
     assert_eq!(
         send("responses").send().await?.status(),

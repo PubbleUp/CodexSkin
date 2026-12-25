@@ -555,6 +555,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "futures-util",
+ "gif",
  "hyper",
  "hyper-util",
  "image",
