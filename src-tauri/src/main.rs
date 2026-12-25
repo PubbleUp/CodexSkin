@@ -858,13 +858,8 @@ fn main() {
  })
  .on_window_event(|w,event|{
     match event {
+        #[cfg(not(target_os = "macos"))]
         tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{
-            // AppKit can deliver a previous blur after the popup has regained focus.
-            #[cfg(target_os = "macos")]
-            if w.is_focused().unwrap_or(false) {
-                return;
-            }
-            #[cfg(not(target_os = "macos"))]
             if std::env::var_os("CODEX_SKIN_SMOKE").is_some() && w.state::<Store>().isolated {
                 return;
             }
