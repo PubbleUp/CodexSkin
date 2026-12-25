@@ -5,6 +5,9 @@ mod proxy;
 mod responses;
 mod route;
 mod search;
+mod vault;
+use crate::storage;
+use rusqlite::Connection;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +25,8 @@ use std::{
 use tauri::Manager;
 use url::Url;
 
-const PREFS: &str = "image-service.json";
+const IMAGE: &str = "image";
+const SEARCH: &str = "search";
 const SERVICE: &str = "com.pubbleup.codexskin.images";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -58,21 +62,45 @@ fn checked_url(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn entry(id: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(SERVICE, id).context("无法访问系统凭据管理器")
+pub(crate) fn migrate(
+    dir: &Path,
+    db: &Connection,
+    mut read: impl FnMut(&str, &str) -> Option<String>,
+) -> Result<()> {
+    let mut image: Config = storage::legacy(dir, "image-service.json")?.unwrap_or_else(|| Config {
+        model: "gpt-image-2".into(),
+        ..Default::default()
+    });
+    let mut search: search::Settings =
+        storage::legacy(dir, "search-service.json")?.unwrap_or_default();
+    let mut import = |service: &str, id: &str, scope: &str| -> Result<Option<String>> {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Ok(None);
+        }
+        let Some(key) = read(service, id) else {
+            return Ok(None);
+        };
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let sealed = vault::seal(dir, &new_id, scope, &key)?;
+        vault::insert(db, &new_id, &sealed)?;
+        Ok(Some(new_id))
+    };
+    image.credential = import(SERVICE, &image.credential, &image.scope())?.unwrap_or_default();
+    search.migrate(import)?;
+    storage::save_service(db, IMAGE, &image)?;
+    storage::save_service(db, SEARCH, &search)
 }
 
 impl Config {
     fn load(dir: &Path) -> Result<Self> {
-        let file = dir.join(PREFS);
-        if file.try_exists()? {
-            Ok(serde_json::from_slice(&fs::read(file)?)?)
-        } else {
-            Ok(Self {
-                model: "gpt-image-2".into(),
-                ..Self::default()
-            })
-        }
+        storage::service(&storage::open(dir)?, IMAGE)
+    }
+    fn scope(&self) -> String {
+        format!("image/{}", self.base_url)
+    }
+    fn saved_service(&self, dir: &Path, db: &Connection) -> Result<Service> {
+        ensure!(!self.credential.is_empty(), "请填写此地址的 API Key");
+        self.service(&vault::read(dir, db, &self.credential, &self.scope())?)
     }
     fn service(&self, key: &str) -> Result<Service> {
         let base = self.base_url.trim().trim_end_matches('/');
@@ -96,14 +124,6 @@ impl Config {
                     .all(|v| v.parse::<u32>().is_ok_and(|n| (1..=8192).contains(&n)))),
             "尺寸格式应为 1024x1024"
         );
-        let key = if key.is_empty() {
-            ensure!(!self.credential.is_empty(), "请填写此地址的 API Key");
-            entry(&self.credential)?
-                .get_password()
-                .map_err(|_| anyhow::anyhow!("读取凭据失败，请重新填写 API Key"))?
-        } else {
-            key.to_owned()
-        };
         ensure!(
             !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()),
             "API Key 格式错误"
@@ -118,7 +138,10 @@ impl Config {
                 .unwrap_or(base)
                 .to_owned()
         };
-        Ok(Service { config, key })
+        Ok(Service {
+            config,
+            key: key.to_owned(),
+        })
     }
 }
 
@@ -240,13 +263,19 @@ fn load_gateway(dir: &Path) -> Gateway {
     let result = (|| -> Result<()> {
         gateway.stop(dir)?;
         let mut active = Services::default();
-        match Config::load(dir).and_then(|cfg| cfg.enabled.then(|| cfg.service("")).transpose()) {
+        match Config::load(dir).and_then(|cfg| {
+            cfg.enabled
+                .then(|| cfg.saved_service(dir, &storage::open(dir)?))
+                .transpose()
+        }) {
             Ok(value) => active.image = value.map(Arc::new),
             Err(e) => gateway.error = e.to_string(),
         }
-        match search::Settings::load(dir)
-            .and_then(|cfg| cfg.enabled.then(|| cfg.service("")).transpose())
-        {
+        match search::Settings::load(dir).and_then(|cfg| {
+            cfg.enabled
+                .then(|| cfg.saved_service(dir, &storage::open(dir)?))
+                .transpose()
+        }) {
             Ok(value) => active.search = value.map(Arc::new),
             Err(e) => gateway.search_error = e.to_string(),
         }
@@ -285,6 +314,34 @@ fn load_gateway(dir: &Path) -> Gateway {
     gateway
 }
 
+// Only the settings window requests the key. Never attach it to worker status.
+pub(super) fn key_display(dir: &Path, data: &Value) -> Result<String> {
+    let db = storage::open(dir)?;
+    let key = match data["service"].as_str() {
+        Some("image") => {
+            let cfg: Config = storage::service(&db, IMAGE)?;
+            ensure!(data["target"] == cfg.base_url, "生图接口已更改");
+            vault::read(dir, &db, &cfg.credential, &cfg.scope())?
+        }
+        Some("search") => {
+            let provider: search::Provider = serde_json::from_value(data["target"].clone())?;
+            let cfg: search::Settings = storage::service(&db, SEARCH)?;
+            let id = cfg.credentials.get(&provider).context("未保存密钥")?;
+            vault::read(dir, &db, id, provider.scope())?
+        }
+        _ => anyhow::bail!("未知服务"),
+    };
+    if data["reveal"] == true {
+        return Ok(key);
+    }
+    let n = (key.len() / 4).min(4);
+    Ok(if n == 0 || !key.is_ascii() {
+        "…".into()
+    } else {
+        format!("{}…{}", &key[..n], &key[key.len()-n..])
+    })
+}
+
 pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value) -> Result<Value> {
     let dir = &state.dir;
     let gateway = app.state::<Client>();
@@ -308,6 +365,7 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
     } else {
         String::new()
     };
+    let mut replacement = None;
     if op == "image_disable" || op == "image_clear" {
         cfg = old.clone();
         cfg.enabled = false;
@@ -315,7 +373,11 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
             cfg.credential.clear();
         }
     } else {
-        let service = cfg.service(key)?;
+        let service = if key.is_empty() {
+            cfg.saved_service(dir, &storage::open(dir)?)?
+        } else {
+            cfg.service(key)?
+        };
         if op == "image_models" {
             drop(_lock);
             return proxy::models(&service).await;
@@ -332,25 +394,8 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
         ensure!(op == "image_save", "未知生图操作");
         if !key.is_empty() {
             cfg.credential = uuid::Uuid::new_v4().to_string();
-            entry(&cfg.credential)?
-                .set_password(key)
-                .map_err(|_| anyhow::anyhow!("无法将 API Key 写入系统凭据管理器"))?;
+            replacement = Some(vault::seal(dir, &cfg.credential, &cfg.scope(), key)?);
         }
     }
-    let saved = gateway.apply(dir, Request::Image(cfg.clone())).await;
-    let obsolete = if saved.is_ok() {
-        &old.credential
-    } else {
-        &cfg.credential
-    };
-    // A lost reply can follow a successful commit. Re-read before removing a key.
-    if cfg.credential != old.credential
-        && !obsolete.is_empty()
-        && Config::load(dir).is_ok_and(|current| current.credential != *obsolete)
-    {
-        if let Ok(item) = entry(obsolete) {
-            let _ = item.delete_credential();
-        }
-    }
-    saved
+    gateway.apply(dir, Request::Image(cfg, replacement)).await
 }

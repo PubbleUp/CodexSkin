@@ -162,7 +162,7 @@ pub fn enrich_market_manifest(
     state_dir: &Path,
     mut manifest: DreamSkinMarketManifest,
 ) -> DreamSkinMarketManifest {
-    let records = read_install_records(state_dir).unwrap_or_default();
+    let records = crate::storage::installs(state_dir).unwrap_or_default();
     for theme in &mut manifest.themes {
         theme.preview_url =
             market_asset_url(DEFAULT_MARKET_RAW_BASE_URL, &theme.preview).unwrap_or_default();
@@ -172,7 +172,7 @@ pub fn enrich_market_manifest(
             .join("theme.json");
         theme.installed = local_theme.is_file();
         theme.installed_version = if theme.installed {
-            records.themes.get(&theme.id).cloned().unwrap_or_default()
+            records.get(&theme.id).cloned().unwrap_or_default()
         } else {
             String::new()
         };
@@ -299,26 +299,20 @@ fn read_cached_manifest(state_dir: &Path) -> anyhow::Result<DreamSkinMarketManif
     Ok(manifest)
 }
 
-fn read_install_records(state_dir: &Path) -> anyhow::Result<MarketInstallRecords> {
+pub(crate) fn legacy_installs(state_dir: &Path) -> anyhow::Result<BTreeMap<String,String>> {
     let path = state_dir.join(MARKET_INSTALLS_FILE);
     if !path.is_file() {
-        return Ok(MarketInstallRecords {
-            schema_version: market_schema_version(),
-            themes: BTreeMap::new(),
-        });
+        return Ok(BTreeMap::new());
     }
     let records: MarketInstallRecords = serde_json::from_slice(&std::fs::read(path)?)?;
     if records.schema_version != market_schema_version() {
         bail!("不支持的主题市场安装记录版本");
     }
-    Ok(records)
+    Ok(records.themes)
 }
 
 fn record_market_install(state_dir: &Path, id: &str, version: &str) -> anyhow::Result<()> {
-    let mut records = read_install_records(state_dir)?;
-    records.themes.insert(id.to_string(), version.to_string());
-    let bytes = serde_json::to_vec_pretty(&records)?;
-    crate::settings::atomic_write(&state_dir.join(MARKET_INSTALLS_FILE), &bytes)
+    crate::storage::record_install(&crate::storage::open(state_dir)?, id, version)
 }
 
 fn market_download_path(state_dir: &Path, id: &str, extension: &str) -> anyhow::Result<PathBuf> {
