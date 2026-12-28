@@ -99,7 +99,7 @@ impl Settings {
             g.services().search.is_some() && g.running.as_ref().is_some_and(|r| r.route.matches());
         let activity = g.running.as_ref().map(|r| r.monitor.lock().unwrap());
         let error = if self.enabled && !running && g.search_error.is_empty() {
-            "供应商配置已变化，请重新连接并重启 Codex"
+            "供应商配置已变化。若未自动恢复，请检查当前供应商。"
         } else {
             &g.search_error
         };

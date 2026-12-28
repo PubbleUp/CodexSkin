@@ -2778,7 +2778,7 @@ function GatewayError({ message }: { message?: string }) {
   if (detail.includes("旧版网关") || detail.includes("旧网关退出")) {
     summary = "请退出 Codex，等待重连";
   } else if (detail.includes("配置已变化")) {
-    summary = "请重新连接并重启 Codex";
+    summary = "Codex 配置已变化";
   } else if (detail.includes("本地网关未就绪")) {
     summary = "网关未就绪，请重试";
   } else if (detail.includes("无法读取已保存的密钥")) {
@@ -2999,10 +2999,10 @@ function ImageService({ isolated }: { isolated: boolean }) {
           {isolated ? "隔离模式下不可用"
             : !saved ? (error ? "配置加载失败" : "正在读取配置…")
             : !saved.enabled ? "为 Codex 的原生生图工具配置图片服务。"
-            : !saved.running ? "保存配置以重新连接网关。"
+            : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
             : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
-            : "正在等待 Codex 对话。首次启用后请重启 Codex。"}
+            : "正在等待 Codex 对话。若对话后仍无记录，请重启 Codex。"}
         </small>
         {draft && saved && (
           <>
@@ -3179,7 +3179,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
           </span>
           {isolated ? "隔离模式下不可用" : !saved ? "正在读取配置…"
             : !saved.enabled ? "为第三方 Responses 中转提供联网搜索。"
-            : !saved.running ? "保存配置以重新连接网关。"
+            : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}
         </small>
         {draft && saved && <>
