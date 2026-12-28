@@ -12,6 +12,7 @@
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   let native, loading, deadline, noticeTimer, controls, busy = false;
   const menuId = 'cskin-delete-project-sessions';
+  const projectsMenuLabel = /(?:折叠|展开)(?:所有|全部)项目|(?:Collapse|Expand) all projects|整理侧边栏|Organize sidebar/i;
   const icon = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#e5484d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
 
   // Hide only sidebar delete actions, even when the native delete API is unavailable.
@@ -399,7 +400,7 @@
       const items = [...menu.querySelectorAll('[role="menuitem"]')];
       const last = items.at(-1);
       if (!last || !items.some(item => context.projectId === null
-        ? /折叠所有项目|Collapse all projects|整理侧边栏|Organize sidebar/i.test(item.textContent)
+        ? projectsMenuLabel.test(item.textContent)
         : /移除项目|Remove project/i.test(item.textContent))) continue;
       const target = takeContext();
       const divider = document.createElement('div');
@@ -493,7 +494,8 @@
     original = show;
     wrapped = async function showProjects(items, ...args) {
       const matches = wrapped === showProjects && context && Array.isArray(items) && items.some(item => context.projectId === null
-        ? ['collapse-all-projects', 'projects-filter-by'].includes(item.id)
+        ? ['collapse-all-projects', 'expand-all-projects', 'projects-filter-by'].includes(item.id)
+          || projectsMenuLabel.test(item.label)
         : item.id === 'remove-project');
       if (!matches) return show.call(this, items, ...args);
       const target = takeContext();

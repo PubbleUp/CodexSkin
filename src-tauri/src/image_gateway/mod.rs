@@ -195,7 +195,10 @@ impl Gateway {
         let previous = self.services();
         if previous.flags() == next.flags()
             && let Some(r) = &self.running
-            && r.route.matches()
+            && matches!(
+                r.route.repair(dir)?,
+                route::Repair::Current | route::Repair::Restored
+            )
         {
             *r.target.lock().unwrap() = next;
             return Ok(());
@@ -245,7 +248,7 @@ impl Gateway {
             && self.running.as_ref().is_some_and(|r| r.route.matches());
         let activity = self.running.as_ref().map(|r| r.monitor.lock().unwrap());
         let error = if cfg.enabled && !running && self.error.is_empty() {
-            "Codex 供应商或生图配置已变化，请重新连接并重启 Codex。"
+            "Codex 供应商或生图配置已变化。若未自动恢复，请检查当前供应商和生图设置。"
         } else {
             &self.error
         };

@@ -225,6 +225,13 @@ fn replace(t: &mut dyn TableLike, key: &str, url: &str) {
     t.insert(key, item);
 }
 
+pub(super) enum Repair {
+    Current,
+    Restored,
+    Relay,
+    Manual,
+}
+
 impl Route {
     pub fn forget(dir: &Path) -> Result<()> {
         let file = dir.join(RESUME);
@@ -391,28 +398,78 @@ impl Route {
         fs::read_to_string(&self.path)
             .ok()
             .and_then(|s| parse(&s).ok())
-            .is_some_and(|mut doc| {
-                active(&doc) == self.provider
-                    && (self.search_only
-                        || doc
-                            .get("features")
-                            .and_then(|f| f.get("image_generation"))
-                            .and_then(Item::as_bool)
-                            == Some(true))
-                    && table(&mut doc, &self.provider).is_ok_and(|t| {
-                        t.get(url_key(&self.provider)).and_then(Item::as_str) == Some(&self.local)
-                            && (!self.search
-                                || (t.get("supports_websockets").and_then(Item::as_bool)
-                                    != Some(true)
-                                    && t.get("wire_api")
-                                        .is_none_or(|v| v.as_str() == Some("responses"))))
-                            && self.auth.as_ref().is_none_or(|auth| {
-                                auth.matches(t)
-                                    && t.get("requires_openai_auth").and_then(Item::as_bool)
-                                        == Some(false)
-                            })
+            .is_some_and(|mut doc| self.matches_doc(&mut doc))
+    }
+
+    fn matches_doc(&self, doc: &mut DocumentMut) -> bool {
+        active(doc) == self.provider
+            && (self.search_only
+                || doc
+                    .get("features")
+                    .and_then(|f| f.get("image_generation"))
+                    .and_then(Item::as_bool)
+                    == Some(true))
+            && table(doc, &self.provider).is_ok_and(|t| {
+                t.get(url_key(&self.provider)).and_then(Item::as_str) == Some(&self.local)
+                    && (!self.search
+                        || (t.get("supports_websockets").and_then(Item::as_bool) != Some(true)
+                            && t.get("wire_api")
+                                .is_none_or(|v| v.as_str() == Some("responses"))))
+                    && self.auth.as_ref().is_none_or(|auth| {
+                        auth.matches(t)
+                            && t.get("requires_openai_auth").and_then(Item::as_bool) == Some(false)
                     })
             })
+    }
+
+    // Keep the listener and cached client credentials when a relay restores
+    // its own URL. Only write if the resulting document matches the live route.
+    pub fn repair(&self, dir: &Path) -> Result<Repair> {
+        let before = fs::read_to_string(&self.path)?;
+        let mut doc = parse(&before)?;
+        if self.matches_doc(&mut doc) {
+            return Ok(Repair::Current);
+        }
+        if active(&doc) != self.provider
+            || !dir.join(JOURNAL).is_file()
+            || self.path != config_path()?.canonicalize()?
+            || (!self.search_only
+                && doc
+                    .get("features")
+                    .and_then(|f| f.get("image_generation"))
+                    .and_then(Item::as_bool)
+                    != Some(true))
+        {
+            return Ok(Repair::Manual);
+        }
+        let key = url_key(&self.provider);
+        let t = table(&mut doc, &self.provider)?;
+        let url = t
+            .get(key)
+            .map(|v| v.as_str().context("供应商地址无效"))
+            .transpose()?;
+        if url != self.original.as_deref() {
+            // A local API relay can register after Skin has started. Follow it
+            // only when the same unambiguous selection as a cold start exists.
+            if self.provider == "openai"
+                && self.api_login
+                && self.original.is_none()
+                && url.and_then(|u| checked_url(u).ok()).is_some_and(|u| {
+                    matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+                        && !u.path().contains("/codex-skin/")
+                })
+                && Selection::select(&mut doc)?.is_some()
+            {
+                return Ok(Repair::Relay);
+            }
+            return Ok(Repair::Manual);
+        }
+        replace(t, key, &self.local);
+        if !self.matches_doc(&mut doc) {
+            return Ok(Repair::Manual);
+        }
+        commit(&self.path, &before, doc)?;
+        Ok(Repair::Restored)
     }
 
     pub fn recover(dir: &Path, config: &Path) -> Result<()> {

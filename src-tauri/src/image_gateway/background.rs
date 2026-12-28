@@ -144,6 +144,25 @@ async fn call(dir: &Path, request: Request) -> Result<Value> {
     .await?
 }
 
+// A worker can outlive the settings window. On a warm start it has already
+// loaded the services, but another app may have replaced the Codex route.
+// Use the existing protocol so workers from the previous release work too.
+async fn resume(dir: &Path) -> Result<()> {
+    let image = Config::load(dir);
+    let search = search::Settings::load(dir);
+    let use_search = !image.as_ref().is_ok_and(|cfg| cfg.enabled);
+    let state = call(dir, Request::Status { search: use_search }).await?;
+    if state["enabled"] == true && state["running"] == false {
+        let request = if use_search {
+            Request::Search(search?, None)
+        } else {
+            Request::Image(image?, None)
+        };
+        call(dir, request).await?;
+    }
+    Ok(())
+}
+
 // A legacy worker checks the UI lock twice before exiting. Holding it while
 // waiting for that worker would prevent the handoff even after Codex quits.
 fn claim_ui(dir: &Path) -> Result<Option<File>> {
@@ -195,9 +214,7 @@ pub fn init(app: &tauri::AppHandle) {
         }
         if client.lease.get().is_some() && needed(dir) {
             // Finish installing the route before the desktop auto-launch.
-            if let Err(e) =
-                tauri::async_runtime::block_on(call(dir, Request::Status { search: false }))
-            {
+            if let Err(e) = tauri::async_runtime::block_on(resume(dir)) {
                 client.startup_error = e.to_string();
             }
         }
@@ -214,7 +231,7 @@ pub fn init(app: &tauri::AppHandle) {
                 if let Ok(Some(file)) = claim_ui(dir) {
                     let _ = client.lease.set(file);
                     if needed(dir) {
-                        let _ = call(dir, Request::Status { search: false }).await;
+                        let _ = resume(dir).await;
                     }
                     break;
                 }
@@ -401,8 +418,25 @@ async fn desktop_running(dir: &Path) -> Result<bool> {
     }
 }
 
+fn maintain_route(dir: &Path, gateway: &mut Gateway) -> bool {
+    let Some(running) = &gateway.running else {
+        return false;
+    };
+    match running.route.repair(dir) {
+        Ok(route::Repair::Relay) => {
+            if let Err(e) = gateway.update(dir, gateway.services()) {
+                gateway.error = e.to_string();
+            }
+            true
+        }
+        Ok(route::Repair::Restored) => true,
+        _ => false,
+    }
+}
+
 async fn serve(dir: &Path, gateway: &mut Gateway, listener: TcpListener, nonce: &str) {
     let mut absent = false;
+    let mut last_repair = None;
     let mut ticks = tokio::time::interval(if cfg!(test) {
         Duration::from_millis(100)
     } else {
@@ -418,9 +452,22 @@ async fn serve(dir: &Path, gateway: &mut Gateway, listener: TcpListener, nonce: 
                 }
             }
             _ = ticks.tick() => {
-                if !matches!(acquire(dir, UI), Ok(Some(_))) {
-                    absent = false;
-                    continue;
+                match acquire(dir, UI) {
+                    Ok(Some(_)) => last_repair = None,
+                    Ok(None) => {
+                        absent = false;
+                        // Bound writes if another program keeps resetting the address.
+                        if last_repair.is_none_or(|t: std::time::Instant| t.elapsed() >= Duration::from_secs(60))
+                            && maintain_route(dir, gateway)
+                        {
+                            last_repair = Some(std::time::Instant::now());
+                        }
+                        continue;
+                    }
+                    Err(_) => {
+                        absent = false;
+                        continue;
+                    }
                 }
                 // Unknown host state must never disconnect a live session.
                 if gateway.running.is_some() && !matches!(desktop_running(dir).await, Ok(false)) {
@@ -455,6 +502,82 @@ async fn serve(dir: &Path, gateway: &mut Gateway, listener: TcpListener, nonce: 
 mod lifecycle {
     use super::*;
     use axum::{Router, routing::post};
+
+    #[test]
+    fn resume_and_late_relay_keep_saved_services() -> Result<()> {
+        // Run with an isolated config path, including the IPC client.
+        let Some(root) = std::env::var_os("SKIN_WORKER_FIXTURE") else {
+            let temp = tempfile::tempdir()?;
+            let status = Command::new(std::env::current_exe()?)
+                .args(["--exact", "image_gateway::background::lifecycle::resume_and_late_relay_keep_saved_services"])
+                .env("SKIN_WORKER_FIXTURE", temp.path())
+                .env("CODEX_HOME", temp.path())
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        };
+        let dir = PathBuf::from(root);
+        let config = dir.join("config.toml");
+        assert_eq!(config_path()?, config);
+        storage::initialize(&dir, true)?;
+        let _owner = acquire(&dir, OWNER)?.unwrap();
+        let _ui = acquire(&dir, UI)?.unwrap();
+        fs::write(&config, "model = 'fixture'\n")?;
+        tokio::runtime::Runtime::new()?.block_on(async {
+            let mut gateway = Gateway::default();
+            let image = Config {
+                enabled: true,
+                api_login: true,
+                base_url: "https://images.example.org".into(),
+                credential: "fixture".into(),
+                ..Default::default()
+            };
+            let blob = vault::seal(&dir, "fixture", &image.scope(), "fixture-key")?;
+            dispatch(&dir, &mut gateway, Request::Image(image, Some(blob)))?;
+            let initial = fs::read_to_string(&config)?;
+            let original = gateway.running.as_ref().unwrap().route.local.clone();
+            let changed = initial.replace(&original, "https://other.example/v1");
+            fs::write(&config, &changed)?;
+            assert!(!maintain_route(&dir, &mut gateway));
+            assert_eq!(fs::read_to_string(&config)?, changed);
+
+            let relay = "http://127.0.0.1:9900/v1";
+            let late = format!(
+                "{}\n[model_providers.relay]\nbase_url = \"{relay}\"\nenv_key = 'TEST'\n",
+                initial.replace(&original, relay)
+            );
+            fs::write(&config, late)?;
+            assert!(maintain_route(&dir, &mut gateway));
+            let running = gateway.running.as_ref().unwrap();
+            assert_eq!(running.route.original.as_deref(), Some(relay));
+            assert!(running.route.matches());
+            let active = fs::read_to_string(&config)?;
+            fs::write(&config, active.replace(&running.route.local, relay))?;
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+            let info = Control {
+                sqlite: true, animation: true, port: listener.local_addr()?.port(),
+                nonce: "fixture".into(), config: config.clone(),
+            };
+            settings::atomic_write(&dir.join(CONTROL), &serde_json::to_vec(&info)?)?;
+            let server = async {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    handle(&dir, &mut gateway, &info.nonce, socket).await.unwrap();
+                }
+            };
+            tokio::select! {
+                result = resume(&dir) => result?,
+                _ = server => unreachable!(),
+            }
+            assert_eq!(fs::read_to_string(&config)?, active);
+            assert_eq!(status(&dir, &gateway, false)?["running"], true);
+            gateway.stop(&dir)?;
+            let restored = fs::read_to_string(&config)?;
+            assert!(!restored.contains("codex-skin/"));
+            assert_eq!(restored.matches(relay).count(), 2);
+            Ok(())
+        })
+    }
 
     #[test]
     fn worker_fixture() -> Result<()> {
