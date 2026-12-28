@@ -2936,16 +2936,17 @@ function ImageService({ isolated }: { isolated: boolean }) {
     setPreview("");
   }
 
-  async function run(action: string, enable = false) {
+  async function run(action: string, enable = false, animated = false) {
     if (!saved || !draft || isolated || busy) return;
-    setBusy(action);
+    setBusy(animated ? "gif_test" : action);
     setError("");
     setNotice("");
     setPreview("");
     try {
       if (action === "image_test" && !(await confirm(
-        "将向当前生图接口发送一条测试提示词，可能产生一张图片的费用。",
-        { title: "测试生图", okLabel: "生成", cancelLabel: "取消" },
+        animated ? "将请求生成一张小球弹跳的循环 GIF，服务商可能按动图计费。"
+          : "将向当前生图接口发送一条测试提示词，可能产生一张图片的费用。",
+        { title: animated ? "测试动图" : "测试生图", okLabel: "生成", cancelLabel: "取消" },
       ))) return;
       if (action === "image_clear" && !(await confirm(
         "关闭生图网关并从本地加密存储中删除已保存的 API Key？",
@@ -2962,9 +2963,10 @@ function ImageService({ isolated }: { isolated: boolean }) {
         setModels(items);
         setNotice(`连接成功，获取到 ${items.length} 个模型`);
       } else if (action === "image_test") {
-        const result = await api<string>(action, data);
-        setPreview(`data:image/png;base64,${result}`);
-        setNotice("图片接口测试成功。此测试不经过 Codex 对话。");
+        const result = await api<string>(action, { ...data, animated });
+        setPreview(result);
+        setNotice(animated ? "图片接口已返回多帧 GIF。此测试不经过 Codex 对话。"
+          : "图片接口测试成功。此测试不经过 Codex 对话。");
       } else {
         const result = await api<ImageStatus>(action, data);
         load(result);
@@ -3040,6 +3042,9 @@ function ImageService({ isolated }: { isolated: boolean }) {
               </button>
               <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test")}>
                 <ImagePlus />{busy === "image_test" ? "生成中…" : "测试生图"}
+              </button>
+              <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test", false, true)}>
+                {busy === "gif_test" ? "生成中…" : "测试动图"}
               </button>
               <button className="primary" disabled={!ready || !draft.model.trim()}
                 onClick={() => run("image_save", saved.enabled)}>

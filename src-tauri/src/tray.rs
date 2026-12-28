@@ -1,5 +1,7 @@
 use super::*;
 #[cfg(target_os = "macos")]
+mod panel;
+#[cfg(target_os = "macos")]
 use objc2::MainThreadMarker;
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSEvent, NSEventMask, NSScreen, NSWindow};
@@ -128,12 +130,9 @@ fn install_outside_click_monitors(app: &AppHandle) {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            let Some(w) = app.get_webview_window("tray") else {
+            let Some(window) = panel::get() else {
                 return;
             };
-            let Ok(native) = w.ns_window() else { return };
-            // The handle belongs to `w` and this callback runs on AppKit's main thread.
-            let window = unsafe { &*native.cast::<NSWindow>() };
             if !window.isVisible() || event.windowNumber() == window.windowNumber() {
                 return;
             }
@@ -156,7 +155,7 @@ fn install_outside_click_monitors(app: &AppHandle) {
                 // Leave clicks on the current tray icon to the existing toggle gesture.
                 return;
             }
-            let _ = w.hide();
+            window.orderOut(None);
         }
     };
     let mask =
@@ -182,6 +181,13 @@ fn install_outside_click_monitors(app: &AppHandle) {
 }
 
 pub fn hide(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(|| {
+        if let Some(panel) = panel::get() {
+            panel.orderOut(None);
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
     if let Some(w) = app.get_webview_window("tray") {
         let _ = w.hide();
     }
@@ -200,29 +206,32 @@ fn present(app: &AppHandle, menu: bool, anchor: Anchor) -> tauri::Result<()> {
     };
     let popup = app.state::<Popup>();
     let same = popup.menu.swap(menu, Ordering::SeqCst) == menu;
-    if w.is_visible()? && same {
-        return w.hide();
-    }
     #[cfg(target_os = "macos")]
     {
-        // The Tauri window owns this NSWindow. We use it on AppKit's main
-        // thread and keep `w` alive throughout the call.
-        let window = unsafe { &*w.ns_window()?.cast::<NSWindow>() };
+        let window = panel::get().ok_or(tauri::Error::WindowNotFound)?;
+        if same && window.isVisible() {
+            window.orderOut(None);
+            return Ok(());
+        }
         window.setFrame_display(anchor.popup_frame(menu), false);
         *popup.icon.lock().unwrap() = Some(anchor.icon);
+        w.emit("popup-refresh", menu)?;
+        window.makeKeyAndOrderFront(None);
+        // Focus the webview inside the panel, never its hidden Tauri window.
+        w.as_ref().set_focus()
     }
     #[cfg(not(target_os = "macos"))]
-    if !position_popup(app, &w, menu, anchor)? {
-        return Ok(());
+    {
+        if same && w.is_visible()? {
+            return w.hide();
+        }
+        if !position_popup(app, &w, menu, anchor)? {
+            return Ok(());
+        }
+        w.emit("popup-refresh", menu)?;
+        w.show()?;
+        w.set_focus()
     }
-    w.emit("popup-refresh", menu)?;
-    w.show()?;
-    // On macOS show() already makes the popup key when the app is active.
-    #[cfg(target_os = "macos")]
-    if w.is_focused()? {
-        return Ok(());
-    }
-    w.set_focus()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -338,7 +347,10 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         })
         .build(app)?;
     #[cfg(target_os = "macos")]
-    install_outside_click_monitors(app.handle());
+    {
+        panel::install(app)?;
+        install_outside_click_monitors(app.handle());
+    }
     Ok(())
 }
 
@@ -362,8 +374,29 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "macos")]
+async fn on_panel_thread<T: Send + 'static>(
+    app: &AppHandle,
+    inspect: impl FnOnce(&NSWindow) -> T + Send + 'static,
+) -> anyhow::Result<T> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = send.send(panel::get().map(|panel| inspect(&panel)));
+    })?;
+    receive.await?.context("托盘面板未创建")
+}
+
+async fn popup_visible(app: &AppHandle) -> anyhow::Result<bool> {
+    #[cfg(target_os = "macos")]
+    return on_panel_thread(app, NSWindow::isVisible).await;
+    #[cfg(not(target_os = "macos"))]
+    Ok(app
+        .get_webview_window("tray")
+        .context("托盘窗口未创建")?
+        .is_visible()?)
+}
+
 pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
-    let w = app.get_webview_window("tray").context("托盘窗口未创建")?;
     let main = app.get_webview_window("main").unwrap();
     #[cfg(target_os = "macos")]
     let pos = app
@@ -374,14 +407,44 @@ pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let pos = app.cursor_position()?;
     #[cfg(target_os = "macos")]
-    verify_popups(app, dir, pos, true).await?;
+    {
+        verify_popups(app, dir, pos, true, false).await?;
+        // Move only the isolated test window, leaving the menu on the original display.
+        let window = main.clone();
+        let moved = on_panel_thread(app, move |_| -> anyhow::Result<bool> {
+            let screens = NSScreen::screens(MainThreadMarker::new().unwrap());
+            let Some(other) = screens.iter().find(|s| s.visibleFrame() != pos.visible) else {
+                return Ok(false);
+            };
+            // SAFETY: The test window is alive and this runs on the AppKit thread.
+            let window = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+            let area = other.visibleFrame();
+            let size = window.frame().size;
+            window.setFrameOrigin(NSPoint::new(
+                area.origin.x + (area.size.width - size.width) / 2.,
+                area.origin.y + (area.size.height - size.height) / 2.,
+            ));
+            ensure!(
+                window.screen().is_some_and(|s| s.visibleFrame() == area),
+                "主窗口未移至另一屏幕"
+            );
+            Ok(true)
+        })
+        .await??;
+        if moved {
+            verify_popups(app, dir, pos, true, true).await?;
+        }
+    }
     main.hide()?;
-    verify_popups(app, dir, pos, false).await?;
+    verify_popups(app, dir, pos, false, false).await?;
     gesture(app, MouseButton::Left, false, pos);
     gesture(app, MouseButton::Left, true, pos);
     gesture(app, MouseButton::Left, false, pos);
     tokio::time::sleep(Duration::from_millis(430)).await;
-    ensure!(!w.is_visible()? && main.is_visible()?, "双击未打开主界面");
+    ensure!(
+        !popup_visible(app).await? && main.is_visible()?,
+        "双击未打开主界面"
+    );
     Ok(())
 }
 
@@ -390,8 +453,8 @@ async fn verify_popups(
     dir: &Path,
     pos: Anchor,
     main_visible: bool,
+    _background: bool,
 ) -> anyhow::Result<()> {
-    let w = app.get_webview_window("tray").context("托盘窗口未创建")?;
     let main = app.get_webview_window("main").context("主窗口未创建")?;
     for (button, marker) in [
         (MouseButton::Left, "quick.json"),
@@ -401,32 +464,36 @@ async fn verify_popups(
         if path.exists() {
             fs::remove_file(&path)?;
         }
+        #[cfg(target_os = "macos")]
+        if _background {
+            app.run_on_main_thread(|| {
+                objc2_app_kit::NSApp(MainThreadMarker::new().unwrap()).deactivate();
+            })?;
+            for _ in 0..50 {
+                if !main.is_focused()? {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+            ensure!(!main.is_focused()?, "主窗口未失焦");
+        }
         gesture(app, button, false, pos);
         for _ in 0..70 {
-            if path.exists() && w.is_visible()? {
+            if path.exists() && popup_visible(app).await? {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
         ensure!(
-            w.is_visible()? && main.is_visible()? == main_visible && path.exists(),
+            popup_visible(app).await? && main.is_visible()? == main_visible && path.exists(),
             "托盘面板未显示: {marker}, main={}, popup={}, ready={}",
             main.is_visible()?,
-            w.is_visible()?,
+            popup_visible(app).await?,
             path.exists()
         );
         #[cfg(target_os = "macos")]
         {
-            let (send, receive) = tokio::sync::oneshot::channel();
-            let window = w.clone();
-            app.run_on_main_thread(move || {
-                let result = window.ns_window().map(|native| {
-                    // `window` owns the handle and this closure runs on the main thread.
-                    unsafe { &*native.cast::<NSWindow>() }.frame()
-                });
-                let _ = send.send(result);
-            })?;
-            let frame = receive.await??;
+            let frame = on_panel_thread(app, NSWindow::frame).await?;
             let expected = pos.popup_frame(button == MouseButton::Right);
             ensure!(
                 (frame.origin.x - expected.origin.x).abs() <= 1.
@@ -436,26 +503,30 @@ async fn verify_popups(
             );
             // Let queued focus events run before checking ownership of the keyboard.
             tokio::time::sleep(Duration::from_millis(450)).await;
+            let focused = on_panel_thread(app, |panel| {
+                panel.isVisible() && panel.isKeyWindow() && !panel.isMainWindow()
+            })
+            .await?;
             ensure!(
-                w.is_visible()? && w.is_focused()? && !main.is_focused()?,
+                focused && !main.is_focused()?,
                 "托盘面板失焦: {marker}, main_visible={main_visible}"
             );
             if main_visible && button == MouseButton::Right {
                 main.set_focus()?;
                 for _ in 0..50 {
-                    if !w.is_visible()? && main.is_focused()? {
+                    if !popup_visible(app).await? && main.is_focused()? {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(40)).await;
                 }
                 ensure!(
-                    !w.is_visible()? && main.is_focused()?,
+                    !popup_visible(app).await? && main.is_focused()?,
                     "切回主窗口时菜单未关闭"
                 );
                 continue;
             }
         }
-        w.hide()?;
+        hide(app);
     }
     Ok(())
 }

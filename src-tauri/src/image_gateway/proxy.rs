@@ -72,6 +72,7 @@ fn image_detail(body: &[u8]) -> &'static str {
         Some("prompt") => "，请检查提示词",
         Some("n") => "，请检查图片数量",
         Some("output_format") => "，请检查输出格式",
+        Some("frame_count" | "frame_duration_ms") => "，请检查服务是否支持 GIF 帧数和帧时长",
         _ => "",
     }
 }
@@ -120,22 +121,52 @@ pub(super) async fn models(s: &Service) -> Result<Value> {
     ))
 }
 
-pub(super) async fn test_image(service: &Service) -> Result<Value> {
-    images(
-        &client()?,
-        service,
-        "images/generations",
-        json!({
-            "prompt": "A simple green square on a white background",
-            "background": "opaque",
-            "size": "auto",
-            "quality": "auto"
-        }),
-    )
-    .await
+pub(super) async fn test_image(service: &Service, animated: bool) -> Result<String> {
+    let mut payload = json!({
+        "prompt": "A simple green square on a white background",
+        "background": "opaque",
+        "size": "auto",
+        "quality": "auto"
+    });
+    if animated {
+        payload["prompt"] = json!("A looping GIF of a green ball bouncing on a white background");
+        payload["output_format"] = json!("gif");
+    }
+    let result = images(&client()?, service, "images/generations", payload).await?;
+    result.animation.transpose()?;
+    let encoded = result.body["data"][0]["b64_json"]
+        .as_str()
+        .context("缺少图片数据")?;
+    Ok(format!("data:{};base64,{encoded}", result.mime))
 }
 
-async fn images(http: &Client, s: &Service, path: &str, mut payload: Value) -> Result<Value> {
+struct ImageResult {
+    body: Value,
+    mime: &'static str,
+    animation: Option<Result<()>>,
+}
+
+fn check_animation(bytes: &[u8], format: image::ImageFormat) -> Result<()> {
+    ensure!(
+        format == image::ImageFormat::Gif,
+        "已请求 GIF，图片服务返回了 {}，请检查模型和接口是否支持动图",
+        format.to_mime_type()
+    );
+    // Inspect frame metadata without expanding untrusted images into pixel buffers.
+    let mut options = gif::DecodeOptions::new();
+    options.skip_frame_decoding(true);
+    let mut decoder = options.read_info(bytes).context("GIF 格式无效")?;
+    ensure!(decoder.next_frame_info().context("GIF 格式无效")?.is_some(), "GIF 中没有图像帧");
+    ensure!(decoder.next_frame_info().context("GIF 格式无效")?.is_some(), "图片服务只返回了单帧 GIF");
+    Ok(())
+}
+
+async fn images(
+    http: &Client,
+    s: &Service,
+    path: &str,
+    mut payload: Value,
+) -> Result<ImageResult> {
     let cfg = &s.config;
     ensure!(payload["prompt"].is_string(), "缺少生图提示词");
     payload["model"] = json!(cfg.model);
@@ -181,8 +212,9 @@ async fn images(http: &Client, s: &Service, path: &str, mut payload: Value) -> R
     let data = result["data"]
         .as_array_mut()
         .context("生图服务未返回 data 数组")?;
-    ensure!(!data.is_empty(), "生图服务未返回图片");
     let mut remaining = LIMIT;
+    let mut mime = None;
+    let mut animation = None;
     for item in data {
         if !item["b64_json"].is_string() {
             let url = checked_url(
@@ -213,9 +245,19 @@ async fn images(http: &Client, s: &Service, path: &str, mut payload: Value) -> R
         let bytes = STANDARD
             .decode(encoded)
             .context("图片数据不是有效 Base64")?;
-        image::guess_format(&bytes).context("不支持的图片格式")?;
+        let format = image::guess_format(&bytes).context("不支持的图片格式")?;
+        if mime.is_none() {
+            mime = Some(format.to_mime_type());
+            if payload["output_format"] == "gif" {
+                animation = Some(check_animation(&bytes, format));
+            }
+        }
     }
-    Ok(result)
+    Ok(ImageResult {
+        body: result,
+        mime: mime.context("生图服务未返回图片")?,
+        animation,
+    })
 }
 
 pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monitor) -> Router {
@@ -275,11 +317,16 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
                 let mut status = monitor.lock().unwrap();
                 if status.count == seq {
                     status.last = match &result {
-                        Ok(_) => format!("{kind}已返回图片"),
+                        Ok(image) => match &image.animation {
+                            Some(Ok(())) => format!("{kind}已返回多帧 GIF"),
+                            Some(Err(e)) => format!("{kind}已返回图片，{e}"),
+                            None => format!("{kind}已返回图片"),
+                        },
                         Err(e) => format!("{kind}失败，{e}"),
                     };
                 }
-                result
+                drop(status);
+                result.map(|image| Json(image.body).into_response())
             } else {
                 if path.trim_end_matches('/') == "responses" {
                     monitor.lock().unwrap().chat = true;
@@ -314,12 +361,12 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
     })
 }
 
-async fn generate(http: &Client, service: &Service, path: &str, req: Request) -> Result<Response> {
+async fn generate(http: &Client, service: &Service, path: &str, req: Request) -> Result<ImageResult> {
     let bytes = to_bytes(req.into_body(), LIMIT)
         .await
         .context("生图请求过大")?;
     let payload = serde_json::from_slice(&bytes).context("原生生图请求应为 JSON")?;
-    Ok(Json(images(http, service, path, payload).await?).into_response())
+    images(http, service, path, payload).await
 }
 
 pub(super) fn strip(headers: &mut HeaderMap, upgrade: bool) {

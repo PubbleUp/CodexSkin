@@ -13,7 +13,7 @@ const CONTROL: &str = "gateway-control.json";
 const OWNER: &str = "gateway-owner.lock";
 const UI: &str = "gateway-ui.lock";
 const ERROR: &str = "gateway-recovery-error.txt";
-const UPGRADING: &str = "请退出 Codex 并保持 Codex Skin 打开，旧网关退出后会自动连接。";
+const UPGRADING: &str = "旧版网关仍在运行。请完全退出 Codex 并保持 Codex Skin 打开，等待网关显示运行中后再打开 Codex。";
 
 fn acquire(dir: &Path, name: &str) -> Result<Option<File>> {
     let file = File::options()
@@ -41,9 +41,17 @@ pub(super) struct Client {
 struct Control {
     #[serde(default)]
     sqlite: bool,
+    #[serde(default)]
+    animation: bool,
     port: u16,
     nonce: String,
     config: PathBuf,
+}
+
+impl Control {
+    fn compatible(&self) -> bool {
+        self.sqlite && self.animation
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -111,7 +119,7 @@ async fn connect(dir: &Path) -> Result<TcpStream> {
             && let Ok(info) = serde_json::from_slice::<Control>(&bytes)
             && let Ok(mut socket) = TcpStream::connect(("127.0.0.1", info.port)).await
         {
-            ensure!(info.sqlite, UPGRADING);
+            ensure!(info.compatible(), UPGRADING);
             ensure!(
                 info.config == config_path()?,
                 "后台网关使用了不同的 CODEX_HOME"
@@ -143,7 +151,7 @@ fn claim_ui(dir: &Path) -> Result<Option<File>> {
     if acquire(dir, OWNER)?.is_none()
         && let Ok(bytes) = fs::read(dir.join(CONTROL))
         && let Ok(info) = serde_json::from_slice::<Control>(&bytes)
-        && !info.sqlite
+        && !info.compatible()
     {
         ensure!(
             info.config == config_path()?,
@@ -346,6 +354,7 @@ pub fn worker() -> Result<()> {
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let info = Control {
                 sqlite: true,
+                animation: true,
                 port: listener.local_addr()?.port(),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 config: config_path()?,
@@ -460,6 +469,7 @@ mod lifecycle {
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let info = Control {
                 sqlite: true,
+                animation: true,
                 port: listener.local_addr()?.port(),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 config: config_path()?,
@@ -605,6 +615,10 @@ mod storage_tests {
         drop(ui);
         let _owner = acquire(dir, OWNER)?.unwrap();
         control["sqlite"] = json!(true);
+        fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+        assert!(claim_ui(dir)?.is_none());
+        assert!(acquire(dir, UI)?.is_some());
+        control["animation"] = json!(true);
         fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
         assert!(claim_ui(dir)?.is_some());
         Ok(())

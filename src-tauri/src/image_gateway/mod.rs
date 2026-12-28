@@ -388,8 +388,8 @@ pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value
         );
         if op == "image_test" {
             drop(_lock);
-            let result = proxy::test_image(&service).await?;
-            return Ok(result["data"][0]["b64_json"].clone());
+            let animated = data["animated"].as_bool().unwrap_or(false);
+            return Ok(Value::String(proxy::test_image(&service, animated).await?));
         }
         ensure!(op == "image_save", "未知生图操作");
         if !key.is_empty() {

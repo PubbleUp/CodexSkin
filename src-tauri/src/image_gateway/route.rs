@@ -6,6 +6,7 @@ use toml_edit::{DocumentMut, Item, TableLike, value};
 
 pub(super) const JOURNAL: &str = "image-route.json";
 const RESUME: &str = "image-endpoint.json";
+const ANIMATION: &str = "image_generation_animation";
 
 // Codex caches the complete endpoint and its local header for the life of
 // the process. Retain only the loopback identity, never upstream credentials.
@@ -111,6 +112,8 @@ pub(super) struct Route {
     pub local: String,
     created_features: bool,
     added_feature: bool,
+    #[serde(default)]
+    added_animation: bool,
     #[serde(default)]
     search: bool,
     #[serde(default)]
@@ -287,6 +290,7 @@ impl Route {
             local: String::new(),
             created_features: !doc.contains_key("features"),
             added_feature: images && feature.is_none(),
+            added_animation: images && doc.get("features").and_then(|f| f.get(ANIMATION)).is_none(),
             search,
             search_only: !images,
             restore_ws: false,
@@ -294,14 +298,19 @@ impl Route {
             selection,
             api_login,
         };
-        if route.added_feature {
+        if route.added_feature || route.added_animation {
             if route.created_features {
                 doc["features"] = toml_edit::table();
             }
-            doc["features"]
+            let features = doc["features"]
                 .as_table_like_mut()
-                .context("features 配置无效")?
-                .insert("image_generation", value(true));
+                .context("features 配置无效")?;
+            if route.added_feature {
+                features.insert("image_generation", value(true));
+            }
+            if route.added_animation {
+                features.insert(ANIMATION, value(true));
+            }
         }
         let t = table(&mut doc, &route.provider)?;
         if search {
@@ -446,11 +455,17 @@ impl Route {
                 scope.remove("model_provider");
             }
         }
-        if route.added_feature
+        if (route.added_feature || route.added_animation)
             && let Some(features) = doc.get_mut("features").and_then(Item::as_table_like_mut)
-            && features.get("image_generation").and_then(Item::as_bool) == Some(true)
         {
-            features.remove("image_generation");
+            for (key, added) in [
+                ("image_generation", route.added_feature),
+                (ANIMATION, route.added_animation),
+            ] {
+                if added && features.get(key).and_then(Item::as_bool) == Some(true) {
+                    features.remove(key);
+                }
+            }
             if route.created_features && features.is_empty() {
                 doc.remove("features");
             }
