@@ -68,6 +68,11 @@ const logStyles = ["formal", "friendly", "playful"];
 
 const defaultWindowSize = { min_width: 940, min_height: 660, width: 1150, height: 785 };
 type WindowSize = typeof defaultWindowSize;
+const windowSizeGroups = [
+  { label: "默认尺寸", fields: [["width", "默认宽度", 720], ["height", "默认高度", 480]] },
+  { label: "最小尺寸", fields: [["min_width", "最小宽度", 720], ["min_height", "最小高度", 480]] },
+] as const;
+const windowSizeFields = windowSizeGroups.map(({ fields }) => fields).flat();
 
 function WindowSizeSettings({ saved = defaultWindowSize, save }: {
   saved?: WindowSize;
@@ -77,16 +82,13 @@ function WindowSizeSettings({ saved = defaultWindowSize, save }: {
   const [busy, setBusy] = use(false);
   const [error, setError] = use("");
   const size = draft ?? saved;
-  const fields = [
-    ["min_width", "最小宽度", 720], ["min_height", "最小高度", 480],
-    ["width", "默认宽度", 720], ["height", "默认高度", 480],
-  ] as const;
-  const invalid = fields.find(([key, , min]) =>
+  const invalid = windowSizeFields.find(([key, , min]) =>
     !Number.isInteger(size[key]) || size[key] < min || size[key] > 16384);
   const warning = invalid ? invalid[1] + "请输入 " + invalid[2] + "–16384 之间的整数。"
     : size.width < size.min_width ? "默认宽度不能小于最小宽度。"
     : size.height < size.min_height ? "默认高度不能小于最小高度。" : "";
-  const changed = fields.some(([key]) => size[key] !== saved[key]);
+  const changed = windowSizeFields.some(([key]) => size[key] !== saved[key]);
+  const isDefault = windowSizeFields.every(([key]) => size[key] === defaultWindowSize[key]);
   return (
     <form className="row window-size" aria-label="主窗口尺寸" noValidate
       onSubmit={async (event) => {
@@ -103,31 +105,36 @@ function WindowSizeSettings({ saved = defaultWindowSize, save }: {
           setBusy(false);
         }
       }}>
-      <div className="heading">
+      <div className="window-size-summary">
         <b>主窗口尺寸</b>
-        <div className="actions">
-          <button type="button" disabled={busy || fields.every(([key]) => size[key] === defaultWindowSize[key])}
+        <small>最小尺寸保存后生效，默认尺寸下次启动时生效。窗口会适应屏幕可用空间。</small>
+      </div>
+      <div className="window-size-editor">
+        <span className="window-size-axis">宽度（px）</span>
+        <span className="window-size-axis">高度（px）</span>
+        {windowSizeGroups.map(({ label, fields }) => (
+          <React.Fragment key={label}>
+            <span className="window-size-label">{label}</span>
+            {fields.map(([key, name, min]) => (
+              <input key={key} aria-label={`${name}（px）`} type="number" min={min} max={16384} step={1}
+                disabled={busy} value={size[key] || ""} onChange={(e) => {
+                  edit({ ...size, [key]: Number(e.target.value) });
+                  setError("");
+                }} />
+            ))}
+          </React.Fragment>
+        ))}
+        <div className="window-size-actions">
+          <button type="button" className="window-size-reset" disabled={busy || isDefault}
             onClick={() => { edit(defaultWindowSize); setError(""); }}>
-            <RotateCcw />恢复默认
+            恢复默认
           </button>
-          <button className="primary" disabled={busy || !changed || !!warning}>
-            <Check />{busy ? "保存中…" : "保存尺寸"}
+          <button type="submit" className="primary" disabled={busy || !changed || !!warning}>
+            {busy ? "保存中…" : "保存尺寸"}
           </button>
         </div>
+        {(warning || error) && <small role="alert">{warning || error}</small>}
       </div>
-      <div className="window-size-fields">
-        {fields.map(([key, label, min]) => (
-          <label key={key}>{label}（px）
-            <input type="number" min={min} max={16384} step={1} disabled={busy}
-              value={size[key] || ""} onChange={(e) => {
-                edit({ ...size, [key]: Number(e.target.value) });
-                setError("");
-              }} />
-          </label>
-        ))}
-      </div>
-      <small>保存后最小尺寸立即生效，默认尺寸在下次启动 Codex Skin 时生效。窗口会适应屏幕可用空间。</small>
-      {(warning || error) && <small role="alert">{warning || error}</small>}
     </form>
   );
 }
