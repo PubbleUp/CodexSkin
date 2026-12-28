@@ -81,7 +81,8 @@ window.showNativeContextMenu=window.original=async items=>{
 for(const node of document.querySelectorAll('section,header'))node.__reactFiber$fixture={memoizedProps:{value:scope}};
 document.querySelector('header').oncontextmenu = e=>{
   e.preventDefault();
-  window.showNativeContextMenu([{id:'sort-sidebar'},{id:'collapse-all-projects'}]);
+  window.showNativeContextMenu([{id:'sort-sidebar'}, window.allCollapsed
+    ? {id:'expand-all-projects',label:'Expand all projects'} : {id:'collapse-all-projects'}]);
 };
 document.querySelector('section').oncontextmenu = e=>{
   e.preventDefault();
@@ -196,6 +197,15 @@ test("project cleanup includes archives, protects active threads, handles cancel
   assert.deepEqual(await page.evaluate(()=>deleted), [await page.evaluate(()=>records[2].id)]);
 
   await page.evaluate(()=>{records[0].status={type:'idle'};window.fail=records[2].id;deleted.length=0});
+  await page.evaluate(()=>{window.allCollapsed=true});
+  await all();
+  assert.deepEqual(await page.evaluate(()=>items.map(i=>i.label||i.type||i.id)),
+    ['sort-sidebar','Expand all projects','separator','删除会话']);
+  assert.match(await dialog.innerText(), /永久删除 3 条会话.*全部 2 个项目/s);
+  await page.getByRole('button', {name:'取消'}).click();
+  await dialog.waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>deleted), []);
+  await page.evaluate(()=>{window.allCollapsed=false});
   await all();
   assert.match(await dialog.innerText(), /永久删除 3 条会话.*全部 2 个项目/s);
   assert.deepEqual(await page.evaluate(()=>items.map(i=>i.label||i.type||i.id)),

@@ -66,6 +66,72 @@ import "./style.css";
 type Dict = Record<string, any>;
 const logStyles = ["formal", "friendly", "playful"];
 
+const defaultWindowSize = { min_width: 940, min_height: 660, width: 1150, height: 785 };
+type WindowSize = typeof defaultWindowSize;
+
+function WindowSizeSettings({ saved = defaultWindowSize, save }: {
+  saved?: WindowSize;
+  save: (size: WindowSize) => Promise<void>;
+}) {
+  const [draft, edit] = use<WindowSize | null>(null);
+  const [busy, setBusy] = use(false);
+  const [error, setError] = use("");
+  const size = draft ?? saved;
+  const fields = [
+    ["min_width", "最小宽度", 720], ["min_height", "最小高度", 480],
+    ["width", "默认宽度", 720], ["height", "默认高度", 480],
+  ] as const;
+  const invalid = fields.find(([key, , min]) =>
+    !Number.isInteger(size[key]) || size[key] < min || size[key] > 16384);
+  const warning = invalid ? invalid[1] + "请输入 " + invalid[2] + "–16384 之间的整数。"
+    : size.width < size.min_width ? "默认宽度不能小于最小宽度。"
+    : size.height < size.min_height ? "默认高度不能小于最小高度。" : "";
+  const changed = fields.some(([key]) => size[key] !== saved[key]);
+  return (
+    <form className="row window-size" aria-label="主窗口尺寸" noValidate
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!changed || busy || warning) return;
+        setBusy(true);
+        setError("");
+        try {
+          await save(size);
+          edit(null);
+        } catch (e) {
+          setError(String(e));
+        } finally {
+          setBusy(false);
+        }
+      }}>
+      <div className="heading">
+        <b>主窗口尺寸</b>
+        <div className="actions">
+          <button type="button" disabled={busy || fields.every(([key]) => size[key] === defaultWindowSize[key])}
+            onClick={() => { edit(defaultWindowSize); setError(""); }}>
+            <RotateCcw />恢复默认
+          </button>
+          <button className="primary" disabled={busy || !changed || !!warning}>
+            <Check />{busy ? "保存中…" : "保存尺寸"}
+          </button>
+        </div>
+      </div>
+      <div className="window-size-fields">
+        {fields.map(([key, label, min]) => (
+          <label key={key}>{label}（px）
+            <input type="number" min={min} max={16384} step={1} disabled={busy}
+              value={size[key] || ""} onChange={(e) => {
+                edit({ ...size, [key]: Number(e.target.value) });
+                setError("");
+              }} />
+          </label>
+        ))}
+      </div>
+      <small>保存后最小尺寸立即生效，默认尺寸在下次启动 Codex Skin 时生效。窗口会适应屏幕可用空间。</small>
+      {(warning || error) && <small role="alert">{warning || error}</small>}
+    </form>
+  );
+}
+
 function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => void }) {
   const selected = Math.max(0, logStyles.indexOf(prefs.session_log_style));
   return (
@@ -2598,6 +2664,11 @@ function App() {
                 <option value="dark">深色</option>
               </select>
             </Row>
+            <WindowSizeSettings saved={p.window_size} save={async (window_size) => {
+              await api("prefs", { window_size });
+              await reload();
+              toast("主窗口尺寸已保存");
+            }} />
             <Row title="开机自启动">
               <Toggle
                 on={m.auto}
@@ -2778,7 +2849,7 @@ function GatewayError({ message }: { message?: string }) {
   if (detail.includes("旧版网关") || detail.includes("旧网关退出")) {
     summary = "请退出 Codex，等待重连";
   } else if (detail.includes("配置已变化")) {
-    summary = "请重新连接并重启 Codex";
+    summary = "Codex 配置已变化";
   } else if (detail.includes("本地网关未就绪")) {
     summary = "网关未就绪，请重试";
   } else if (detail.includes("无法读取已保存的密钥")) {
@@ -2999,10 +3070,10 @@ function ImageService({ isolated }: { isolated: boolean }) {
           {isolated ? "隔离模式下不可用"
             : !saved ? (error ? "配置加载失败" : "正在读取配置…")
             : !saved.enabled ? "为 Codex 的原生生图工具配置图片服务。"
-            : !saved.running ? "保存配置以重新连接网关。"
+            : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
             : saved.chatSeen ? "已收到对话，尚未收到原生图片请求。"
-            : "正在等待 Codex 对话。首次启用后请重启 Codex。"}
+            : "正在等待 Codex 对话。若对话后仍无记录，请重启 Codex。"}
         </small>
         {draft && saved && (
           <>
@@ -3179,7 +3250,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
           </span>
           {isolated ? "隔离模式下不可用" : !saved ? "正在读取配置…"
             : !saved.enabled ? "为第三方 Responses 中转提供联网搜索。"
-            : !saved.running ? "保存配置以重新连接网关。"
+            : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}
         </small>
         {draft && saved && <>
