@@ -6,6 +6,7 @@ mod dream_skin_market;
 mod dream_skin_package;
 mod settings;
 mod storage;
+mod window_size;
 mod assets {
     pub fn dream_skin_default_image() -> (&'static str, &'static [u8]) {
         ("image/png", include_bytes!("../icons/icon.png"))
@@ -79,6 +80,7 @@ use tauri_plugin_autostart::ManagerExt;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(default)]
 struct Prefs {
+    window_size: window_size::WindowSize,
     profile: LocalProfile,
     enabled: bool,
     session_delete: bool,
@@ -113,6 +115,7 @@ struct LocalProfile {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            window_size: Default::default(),
             enabled: false,
             session_delete: false,
             session_log: false,
@@ -486,7 +489,20 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             for key in [&p.day, &p.night, &p.selected] {
                 library::load_stored_dream_skin_theme(dir, key)?;
             }
-            storage::save_prefs(dir, &p)?;
+            let resized = p.window_size != pref.window_size;
+            if resized {
+                p.window_size.validate()?;
+                if let Err(error) = p.window_size.apply(app, false) {
+                    let _ = pref.window_size.apply(app, false);
+                    return Err(error);
+                }
+            }
+            if let Err(error) = storage::save_prefs(dir, &p) {
+                if resized {
+                    let _ = pref.window_size.apply(app, false);
+                }
+                return Err(error);
+            }
             *state.prefs.lock().unwrap() = p.clone();
             let _ = app.emit("prefs-changed", &p);
             json!(true)
@@ -830,6 +846,9 @@ fn main() {
  let dir=isolated.clone().unwrap_or(app.path().app_data_dir()?);seed(&dir)?;
  storage::initialize(&dir, isolated.is_some())?;
  let mut prefs = storage::prefs(&dir)?;
+ if let Err(error) = prefs.window_size.apply(app.handle(), true) {
+     eprintln!("无法应用主窗口尺寸，使用初始窗口设置。{error}");
+ }
  if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;

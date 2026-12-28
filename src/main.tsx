@@ -66,6 +66,72 @@ import "./style.css";
 type Dict = Record<string, any>;
 const logStyles = ["formal", "friendly", "playful"];
 
+const defaultWindowSize = { min_width: 940, min_height: 660, width: 1150, height: 785 };
+type WindowSize = typeof defaultWindowSize;
+
+function WindowSizeSettings({ saved = defaultWindowSize, save }: {
+  saved?: WindowSize;
+  save: (size: WindowSize) => Promise<void>;
+}) {
+  const [draft, edit] = use<WindowSize | null>(null);
+  const [busy, setBusy] = use(false);
+  const [error, setError] = use("");
+  const size = draft ?? saved;
+  const fields = [
+    ["min_width", "最小宽度", 720], ["min_height", "最小高度", 480],
+    ["width", "默认宽度", 720], ["height", "默认高度", 480],
+  ] as const;
+  const invalid = fields.find(([key, , min]) =>
+    !Number.isInteger(size[key]) || size[key] < min || size[key] > 16384);
+  const warning = invalid ? invalid[1] + "请输入 " + invalid[2] + "–16384 之间的整数。"
+    : size.width < size.min_width ? "默认宽度不能小于最小宽度。"
+    : size.height < size.min_height ? "默认高度不能小于最小高度。" : "";
+  const changed = fields.some(([key]) => size[key] !== saved[key]);
+  return (
+    <form className="row window-size" aria-label="主窗口尺寸" noValidate
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!changed || busy || warning) return;
+        setBusy(true);
+        setError("");
+        try {
+          await save(size);
+          edit(null);
+        } catch (e) {
+          setError(String(e));
+        } finally {
+          setBusy(false);
+        }
+      }}>
+      <div className="heading">
+        <b>主窗口尺寸</b>
+        <div className="actions">
+          <button type="button" disabled={busy || fields.every(([key]) => size[key] === defaultWindowSize[key])}
+            onClick={() => { edit(defaultWindowSize); setError(""); }}>
+            <RotateCcw />恢复默认
+          </button>
+          <button className="primary" disabled={busy || !changed || !!warning}>
+            <Check />{busy ? "保存中…" : "保存尺寸"}
+          </button>
+        </div>
+      </div>
+      <div className="window-size-fields">
+        {fields.map(([key, label, min]) => (
+          <label key={key}>{label}（px）
+            <input type="number" min={min} max={16384} step={1} disabled={busy}
+              value={size[key] || ""} onChange={(e) => {
+                edit({ ...size, [key]: Number(e.target.value) });
+                setError("");
+              }} />
+          </label>
+        ))}
+      </div>
+      <small>保存后最小尺寸立即生效，默认尺寸在下次启动 Codex Skin 时生效。窗口会适应屏幕可用空间。</small>
+      {(warning || error) && <small role="alert">{warning || error}</small>}
+    </form>
+  );
+}
+
 function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => void }) {
   const selected = Math.max(0, logStyles.indexOf(prefs.session_log_style));
   return (
@@ -2598,6 +2664,11 @@ function App() {
                 <option value="dark">深色</option>
               </select>
             </Row>
+            <WindowSizeSettings saved={p.window_size} save={async (window_size) => {
+              await api("prefs", { window_size });
+              await reload();
+              toast("主窗口尺寸已保存");
+            }} />
             <Row title="开机自启动">
               <Toggle
                 on={m.auto}
