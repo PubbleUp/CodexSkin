@@ -15,6 +15,9 @@ type Target = Arc<Mutex<Services>>;
 #[derive(Default)]
 pub(super) struct Activity {
     pub chat: bool,
+    pub requests: u64,
+    pub last_chat: Option<Value>,
+    pub policy: chat::Policy,
     pub searches: u64,
     pub search_status: String,
     pub count: u64,
@@ -22,10 +25,20 @@ pub(super) struct Activity {
 }
 pub(super) type Monitor = Arc<Mutex<Activity>>;
 
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub(super) fn upstream(original: Option<&str>, api_login: bool) -> &str {
+    original.unwrap_or(if api_login {
+        "https://api.openai.com/v1"
+    } else {
+        "https://chatgpt.com/backend-api/codex"
+    })
+}
+
 pub(super) fn client() -> Result<Client> {
     Ok(Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(15))
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()?)
 }
 
@@ -331,20 +344,14 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
                 if path.trim_end_matches('/') == "responses" {
                     monitor.lock().unwrap().chat = true;
                 }
-                let upstream = original.as_deref().unwrap_or(
-                    if services.image.as_ref().is_some_and(|s| s.config.api_login) {
-                        "https://api.openai.com/v1"
-                    } else {
-                        "https://chatgpt.com/backend-api/codex"
-                    },
-                );
+                let upstream = upstream(original.as_deref(), services.flags().0);
                 if path.trim_end_matches('/') == "responses"
                     && req.method() == Method::POST
                     && let Some(search) = services.search
                 {
                     responses::handle(http, upstream, &path, req, search, monitor).await
                 } else {
-                    forward(&http, upstream, &path, req).await
+                    forward(&http, upstream, &path, req, &monitor).await
                 }
             };
             result.unwrap_or_else(|e| {
@@ -352,7 +359,13 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
                     e.downcast_ref::<ImageError>()
                         .map(|error| error.status)
                         .filter(|status| status.is_client_error() || status.is_server_error())
-                        .unwrap_or(StatusCode::BAD_GATEWAY),
+                        .unwrap_or_else(|| {
+                            if e.is::<chat::Deadline>() {
+                                StatusCode::GATEWAY_TIMEOUT
+                            } else {
+                                StatusCode::BAD_GATEWAY
+                            }
+                        }),
                     Json(json!({"error":{"message":e.to_string()}})),
                 )
                     .into_response()
@@ -393,6 +406,7 @@ pub(super) async fn forward(
     upstream: &str,
     path: &str,
     mut req: Request,
+    monitor: &Monitor,
 ) -> Result<Response> {
     let mut url = format!("{}/{path}", upstream.trim_end_matches('/'));
     if let Some(query) = req.uri().query() {
@@ -406,12 +420,19 @@ pub(super) async fn forward(
     let upgrade = ws.then(|| hyper::upgrade::on(&mut req));
     let (mut parts, body) = req.into_parts();
     strip(&mut parts.headers, ws);
+    let chat = !ws && parts.method == Method::POST && path.trim_end_matches('/') == "responses";
+    if chat {
+        parts.headers.remove(header::ACCEPT_ENCODING);
+    }
     let mut request = http.request(parts.method, url).headers(parts.headers);
     if ws {
         request = request.version(reqwest::Version::HTTP_11);
     }
     if !body.is_end_stream() {
         request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
+    }
+    if chat {
+        return Ok(chat::send(request, monitor).await?.forward());
     }
     let mut res = request
         .send()

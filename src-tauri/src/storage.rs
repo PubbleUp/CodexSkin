@@ -107,6 +107,24 @@ pub fn save_prefs(dir: &Path, prefs: &Prefs) -> Result<()> {
     put_prefs(&open(dir)?, prefs)
 }
 
+// Ordering is library metadata. Changing it must not reapply the active skin.
+pub fn theme_order(dir: &Path) -> Result<Vec<String>> {
+    let value: String = open(dir)?.query_row(
+        "SELECT COALESCE((SELECT value FROM settings WHERE name='theme_order'), '[]')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(serde_json::from_str(&value)?)
+}
+
+pub fn save_theme_order(dir: &Path, ids: &[String]) -> Result<()> {
+    open(dir)?.execute(
+        "INSERT OR REPLACE INTO settings(name,value) VALUES('theme_order',?1)",
+        [serde_json::to_string(ids)?],
+    )?;
+    Ok(())
+}
+
 pub fn service<T: DeserializeOwned>(db: &Connection, name: &str) -> Result<T> {
     let value: String = db.query_row("SELECT value FROM services WHERE name=?1", [name], |r| {
         r.get(0)

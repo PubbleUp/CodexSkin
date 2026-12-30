@@ -552,3 +552,54 @@ fn active(doc: &DocumentMut) -> &str {
         .and_then(Item::as_str)
         .unwrap_or("openai")
 }
+
+// Only project public configuration fields. Never send the document, local
+// path identifier, headers or credentials across the worker boundary.
+pub(super) fn configured(path: &Path, route: Option<&Route>) -> Option<Value> {
+    let mut doc = parse(&fs::read_to_string(path).ok()?).ok()?;
+    let matched = route.is_some_and(|r| r.matches_doc(&mut doc));
+    let provider = active(&doc).to_owned();
+    let model = doc.get("profile")
+        .and_then(Item::as_str)
+        .and_then(|id| doc.get("profiles")?.get(id)?.get("model"))
+        .or_else(|| doc.get("model"))
+        .and_then(Item::as_str)
+        .map(str::to_owned);
+    let t = table(&mut doc, &provider).ok()?;
+    let address = t.get(url_key(&provider)).and_then(Item::as_str);
+    let credential = ["experimental_bearer_token", "env_key", "auth", "credential_file"]
+        .iter().any(|name| t.contains_key(name));
+    Some(json!({
+        "provider": provider,
+        "model": model,
+        "address": address.and_then(overview::endpoint),
+        "matched": matched,
+        "viaSkin": address.is_some_and(|url| url.contains("/codex-skin/")),
+        "credential": credential,
+        "websocket": t.get("supports_websockets").and_then(Item::as_bool),
+        "responses": t.get("wire_api").is_none_or(|v| v.as_str() == Some("responses")),
+    }))
+}
+
+impl Route {
+    pub(super) fn current_journal(dir: &Path) -> Option<Self> {
+        let route: Self = serde_json::from_slice(&fs::read(dir.join(JOURNAL)).ok()?).ok()?;
+        (route.path == config_path().ok()?.canonicalize().ok()? && route.matches()).then_some(route)
+    }
+
+    pub(super) fn configured(&self) -> Option<Value> {
+        configured(&self.path, Some(self))
+    }
+
+    pub(super) fn summary(&self, api_login: bool) -> Value {
+        json!({
+            "provider": self.provider,
+            "temporary": self.selection.is_some(),
+            "localAuth": self.auth.is_some(),
+            "local": overview::endpoint(&self.local),
+            "upstream": overview::endpoint(proxy::upstream(self.original.as_deref(), api_login)),
+            "defaultLogin": self.original.is_none(),
+            "apiLogin": api_login,
+        })
+    }
+}

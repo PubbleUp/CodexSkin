@@ -103,7 +103,10 @@ pub async fn tray_launch(
     host: &mut Watcher,
 ) -> anyhow::Result<()> {
     match (inspect(pref).await?, target) {
-        (None, None) => launch(pref, &state.http).await,
+        (None, None) => {
+            state.gateway.wait_for_handoff().await?;
+            launch(pref, &state.http).await
+        }
         (Some(desktop), Some(id)) if desktop.identity() == id => {
             host.handled = Some(desktop.key());
             reopen(state, pref, &desktop, false).await
@@ -162,6 +165,7 @@ if (!$app.WaitForExit(5000)) { exit 2 }
         TcpListener::bind((Ipv4Addr::LOCALHOST, pref.port)).is_ok(),
         "本机连接已被占用，请稍后重试"
     );
+    state.gateway.wait_for_handoff().await?;
     let mut next = pref.clone();
     next.executable = desktop.path.to_string_lossy().into_owned();
     launch(&next, &state.http).await
@@ -203,6 +207,7 @@ async fn connect(
             return Ok(report);
         }
     } else if manual {
+        state.gateway.wait_for_handoff().await?;
         launch(&pref, &state.http).await?;
     } else {
         return Ok(report);

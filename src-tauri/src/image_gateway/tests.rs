@@ -612,5 +612,8 @@ async fn separates_image_and_chat_traffic() -> Result<()> {
     Ok(())
 }
 
+#[path = "chat_tests.rs"]
+mod chat_tests;
+
 #[path="search_tests.rs"]
 mod search_tests;

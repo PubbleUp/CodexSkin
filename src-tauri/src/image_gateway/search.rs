@@ -49,6 +49,13 @@ pub(super) struct Search {
 }
 
 impl Provider {
+    pub(super) fn endpoint(self) -> &'static str {
+        match self {
+            Self::Tavily => "https://api.tavily.com/search",
+            Self::Exa => "https://api.exa.ai/search",
+        }
+    }
+
     pub(super) fn scope(self) -> &'static str {
         match self {
             Self::Tavily => "search/Tavily",
@@ -277,7 +284,7 @@ impl Search {
                 "域名限制超过 Tavily 支持范围"
             );
             (
-                "https://api.tavily.com/search",
+                self.provider.endpoint(),
                 json!({"query":query,"max_results":self.limit,"search_depth":"basic"}),
                 "include_domains",
                 "exclude_domains",
@@ -288,7 +295,7 @@ impl Search {
                 "Exa 无法同时应用包含和排除域名"
             );
             (
-                "https://api.exa.ai/search",
+                self.provider.endpoint(),
                 json!({"query":query,"numResults":self.limit,"contents":{"highlights":true}}),
                 "includeDomains",
                 "excludeDomains",
