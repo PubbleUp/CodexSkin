@@ -281,6 +281,7 @@ pub async fn tray_launch(
         Some(pid) => restart(state, pref, pid.parse()?, Restart::Tray, host).await,
         None => {
             ensure!(running()?.is_none(), "Codex 已启动，请重新确认");
+            state.gateway.wait_for_handoff().await?;
             connect(&state.http, pref).await
         }
     }
@@ -342,6 +343,7 @@ async fn restart(
     })
     .await
     .context("Codex 尚未退出，请检查是否有待确认的操作")?;
+    state.gateway.wait_for_handoff().await?;
     launch(&instance.exe, pref.port, &state.http).await
 }
 
@@ -369,6 +371,7 @@ pub async fn start(
         monitor.host.manual_pid = monitor.host.restart_pid;
         return Ok(report);
     } else {
+        state.gateway.wait_for_handoff().await?;
         connect(&state.http, &pref).await?;
     }
     Ok(monitor.sync(app, state, true, false).await)
@@ -401,7 +404,10 @@ pub async fn poll(
         }
         restart(state, &pref, pid, Restart::Automatic, host).await
     } else if startup && pref.launch_host {
-        connect(&state.http, &pref).await
+        match state.gateway.wait_for_handoff().await {
+            Ok(()) => connect(&state.http, &pref).await,
+            Err(e) => Err(e),
+        }
     } else {
         return report;
     };

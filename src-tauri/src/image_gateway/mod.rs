@@ -1,6 +1,9 @@
 mod background;
-use background::{Client, Request};
+pub(crate) use background::Client;
+use background::Request;
 pub use background::{init, worker};
+mod chat;
+mod overview;
 mod proxy;
 mod responses;
 mod route;
@@ -223,6 +226,7 @@ impl Gateway {
         let (route, listener) = Route::bind_services(dir, &path, api, images, search)?;
         let target = Arc::new(Mutex::new(next));
         let monitor = proxy::Monitor::default();
+        monitor.lock().unwrap().policy = chat::Policy::logged(dir);
         let router = proxy::router(&route, http, target.clone(), monitor.clone());
         let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
@@ -345,11 +349,15 @@ pub(super) fn key_display(dir: &Path, data: &Value) -> Result<String> {
     })
 }
 
-pub async fn action(app: &tauri::AppHandle, state: &Store, op: &str, data: Value) -> Result<Value> {
+pub async fn action(state: &Store, op: &str, data: Value) -> Result<Value> {
     let dir = &state.dir;
-    let gateway = app.state::<Client>();
+    let gateway = &state.gateway;
+    if op == "gateway_overview" {
+        ensure!(!state.isolated, "隔离模式下无法读取网关配置");
+        return gateway.overview(dir).await;
+    }
     if op.starts_with("search_") {
-        return search::action(state, &gateway, op, data).await;
+        return search::action(state, gateway, op, data).await;
     }
     let _lock = state.mutate.lock().await;
     let old = Config::load(dir)?;

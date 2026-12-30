@@ -1,4 +1,5 @@
 import packageInfo from "../package.json";
+import { GatewayOverview } from "./GatewayOverview";
 import { ExtensionChoice } from "./ExtensionChoice";
 import { ThemeOrder, type Theme, HOME_THEME_LIMIT } from "./ThemeOrder";
 import logLabels from "../runtime/log-labels.json";
@@ -23,6 +24,7 @@ import {
   SunMoon,
   Plug,
   Puzzle,
+  Network,
   Settings,
   Info,
   Sun,
@@ -206,6 +208,7 @@ const pages = [
   "壁纸与外观",
   "Codex 连接",
   "扩展设置",
+  "网关配置",
   "系统设置",
   "关于与更新",
 ];
@@ -218,6 +221,7 @@ const icons = [
   SunMoon,
   Plug,
   Puzzle,
+  Network,
   Settings,
   Info,
 ];
@@ -1872,7 +1876,9 @@ function App() {
                 : undefined
         }
       >
-        {page === 1 && sorting ? (
+        {page === 8 ? (
+          <GatewayOverview isolated={m.isolated} openSettings={() => navigate(7)} />
+        ) : page === 1 && sorting ? (
           <ThemeOrder
             themes={themes}
             thumbnail={(id) => <Art id={id} rev={rev} />}
@@ -2716,7 +2722,7 @@ function App() {
             <EnvironmentTime isolated={m.isolated} />
           </div>
         )}
-        {page === 8 && (
+        {page === 9 && (
           <div className="box">
             <Row title="程序外观">
               <select
@@ -2759,7 +2765,7 @@ function App() {
             </Row>
           </div>
         )}
-        {page === 9 && (
+        {page === 10 && (
           <div className="box about">
             <div className="about-brand">
               <img width="48" src="/logo.svg" alt="" />
@@ -2915,7 +2921,7 @@ function GatewayError({ message }: { message?: string }) {
   const code = detail.match(/返回 HTTP (\d{3})/)?.[1];
   let summary = detail;
   if (detail.includes("旧版网关") || detail.includes("旧网关退出")) {
-    summary = "请退出 Codex，等待重连";
+    summary = "等待网关交接";
   } else if (detail.includes("配置已变化")) {
     summary = "Codex 配置已变化";
   } else if (detail.includes("本地网关未就绪")) {
@@ -3012,8 +3018,22 @@ type ImageConfig = {
   apiLogin: boolean;
   enabled: boolean;
 };
-type ImageStatus = ImageConfig & {
+type GatewayStatus = {
   running: boolean;
+  pendingUpgrade?: boolean;
+  statusUnknown?: boolean;
+};
+
+const handoffHint = "升级期间设置只读。请保持 Codex Skin 打开，完全退出 Codex，等此提示消失后再打开。";
+
+function serviceLabel(status?: GatewayStatus & { enabled: boolean }) {
+  if (!status?.enabled) return "未启用";
+  if (status.statusUnknown) return "状态未知";
+  if (!status.running) return "未连接";
+  return status.pendingUpgrade ? "旧版运行中" : "运行中";
+}
+
+type ImageStatus = ImageConfig & GatewayStatus & {
   hasKey: boolean;
   error: string;
   chatSeen: boolean;
@@ -3044,7 +3064,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!saved?.enabled || busy || isolated) return;
+    if ((!saved?.enabled && !saved?.pendingUpgrade) || busy || isolated) return;
     let active = true;
     const timer = window.setInterval(async () => {
       try {
@@ -3061,7 +3081,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [saved?.enabled, saved?.error, busy, isolated]);
+  }, [saved?.enabled, saved?.pendingUpgrade, saved?.error, busy, isolated]);
 
   function change(patch: Partial<ImageConfig>) {
     if (!draft) return;
@@ -3076,7 +3096,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   }
 
   async function run(action: string, enable = false, animated = false) {
-    if (!saved || !draft || isolated || busy) return;
+    if (!saved || saved.pendingUpgrade || !draft || isolated || busy) return;
     setBusy(animated ? "gif_test" : action);
     setError("");
     setNotice("");
@@ -3123,7 +3143,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   const ready = draft?.baseUrl.trim() && (hasKey || key.trim());
   return (
     <section className="extension-card image-service" aria-label="生图工具">
-      <fieldset disabled={isolated || !!busy || !saved}>
+      <fieldset disabled={isolated || !!busy || !saved || saved.pendingUpgrade}>
         <div className="ext-heading">
           <ImagePlus />
           <h3>生图工具</h3>
@@ -3133,10 +3153,11 @@ function ImageService({ isolated }: { isolated: boolean }) {
         </div>
         <small className="gateway-state" role="status">
           <span className={saved?.running ? "running" : ""}>
-            {saved?.running ? "运行中" : saved?.enabled ? "未连接" : "未启用"}
+            {serviceLabel(saved)}
           </span>
           {isolated ? "隔离模式下不可用"
             : !saved ? (error ? "配置加载失败" : "正在读取配置…")
+            : saved.pendingUpgrade ? handoffHint
             : !saved.enabled ? "为 Codex 的原生生图工具配置图片服务。"
             : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
@@ -3210,8 +3231,7 @@ type SearchConfig = {
   limit: number;
   enabled: boolean;
 };
-type SearchStatus = SearchConfig & {
-  running: boolean;
+type SearchStatus = SearchConfig & GatewayStatus & {
   keys: string[];
   count: number;
   last: string | null;
@@ -3250,10 +3270,10 @@ function SearchService({ isolated }: { isolated: boolean }) {
       }
     }
     if (!saved) void refresh();
-    const timer = saved?.enabled && !busy && !isolated
+    const timer = (saved?.enabled || saved?.pendingUpgrade) && !busy && !isolated
       ? window.setInterval(refresh, 2500) : undefined;
     return () => { active = false; window.clearInterval(timer); };
-  }, [!!saved, saved?.enabled, saved?.error, busy, isolated]);
+  }, [!!saved, saved?.enabled, saved?.pendingUpgrade, saved?.error, busy, isolated]);
 
   function change(patch: Partial<SearchConfig>) {
     if (!draft) return;
@@ -3266,7 +3286,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
     setPreview(undefined);
   }
   async function run(action: string, enabled = !!saved?.enabled) {
-    if (isolated || !saved || !draft || busy) return;
+    if (isolated || !saved || saved.pendingUpgrade || !draft || busy) return;
     setBusy(action);
     setError("");
     setNotice("");
@@ -3310,7 +3330,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
   const ready = !!(hasKey || key.trim());
   return (
     <section className="extension-card image-service" aria-label="联网搜索">
-      <fieldset disabled={isolated || !!busy || !saved}>
+      <fieldset disabled={isolated || !!busy || !saved || saved.pendingUpgrade}>
         <div className="ext-heading">
           <Globe />
           <h3>联网搜索</h3>
@@ -3321,9 +3341,10 @@ function SearchService({ isolated }: { isolated: boolean }) {
         </div>
         <small className="gateway-state" role="status">
           <span className={saved?.running ? "running" : ""}>
-            {saved?.running ? "运行中 · " + saved.provider : saved?.enabled ? "未连接" : "未启用"}
+            {serviceLabel(saved)}{saved?.running && " · " + saved.provider}
           </span>
           {isolated ? "隔离模式下不可用" : !saved ? "正在读取配置…"
+            : saved.pendingUpgrade ? handoffHint
             : !saved.enabled ? "为第三方 Responses 中转提供联网搜索。"
             : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}
