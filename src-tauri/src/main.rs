@@ -6,6 +6,7 @@ mod dream_skin_market;
 mod dream_skin_package;
 mod settings;
 mod storage;
+mod theme_order;
 mod window_size;
 mod assets {
     pub fn dream_skin_default_image() -> (&'static str, &'static [u8]) {
@@ -249,17 +250,6 @@ fn seed(dir: &Path) -> anyhow::Result<()> {
     }
     Ok(())
 }
-fn list(dir: &Path) -> anyhow::Result<Vec<Value>> {
-    let mut items = vec![];
-    for entry in fs::read_dir(dir.join("dream-skin/themes"))?.flatten() {
-        let id = entry.file_name().to_string_lossy().into_owned();
-        if let Ok(t) = library::load_stored_dream_skin_theme(dir, &id) {
-            items.push(json!({"id":id,"name":t.config.name,"builtin":builtin(&id),"appearance":t.config.extra_fields.get("appearance")}))
-        }
-    }
-    items.sort_by_key(|v| (v["builtin"] != true, v["id"].to_string()));
-    Ok(items)
-}
 fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     let themes = if folder.ends_with("dream-skin/themes") {
         folder.to_owned()
@@ -282,7 +272,8 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
         if let Ok(mut d) = library::load_stored_dream_skin_theme(base, &id) {
             d.config.id = fresh();
             packages::mark_independent(&mut d.config);
-            library::save_dream_skin_theme(dir, &d)?;
+            let item = library::save_dream_skin_theme(dir, &d)?;
+            theme_order::record(dir, &item.id, &[])?;
             count += 1;
         }
     }
@@ -372,6 +363,7 @@ async fn finish_import(
         let _ = app.emit("prefs-changed", next);
     }
     let merged = imported.remove_aliases(&state.dir)?;
+    theme_order::record(&state.dir, &imported.id, &imported.aliases)?;
     let current = next.as_ref().unwrap_or(pref);
     let refresh = imported.affects_current(pref, system_dark(app));
     if [&current.day, &current.night, &current.selected].contains(&&imported.id) {
@@ -396,6 +388,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     let _lock = if matches!(
         action,
         "save" | "import" | "install" | "delete" | "plus" | "prefs" | "thumbnail"
+            | "reorder_themes" | "overview"
     ) {
         Some(state.mutate.lock().await)
     } else {
@@ -459,8 +452,12 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         "overview" => {
             return Ok(
-                json!({"themes":list(dir)?,"prefs":pref,"dark":system_dark(app),"macHost":cfg!(target_os="macos"),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
+                json!({"themes":theme_order::ordered_list(dir)?,"prefs":pref,"dark":system_dark(app),"macHost":cfg!(target_os="macos"),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
             );
+        }
+        "reorder_themes" => {
+            theme_order::reorder(dir, serde_json::from_value(v["ids"].clone())?)?;
+            return Ok(json!(true));
         }
         "check" | "apply" => {
             return Ok(state
@@ -560,18 +557,17 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             } else {
                 source.context("请选择壁纸")?.image_path
             };
-            json!(
-                library::save_with_defaults(
-                    dir,
-                    &library::DreamSkinThemeDraft {
-                        config,
-                        image_path,
-                        builtin: false
-                    },
-                    Some(&defaults)
-                )?
-                .id
-            )
+            let item = library::save_with_defaults(
+                dir,
+                &library::DreamSkinThemeDraft {
+                    config,
+                    image_path,
+                    builtin: false,
+                },
+                Some(&defaults),
+            )?;
+            theme_order::record(dir, &item.id, &[])?;
+            json!(item.id)
         }
         "plus" => json!(import_plus(dir, path)?),
         "import" => {
@@ -588,6 +584,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 "请先替换日间、夜间或手动选中的主题"
             );
             library::delete_dream_skin_theme(dir, id, None)?;
+            theme_order::remove(dir, id)?;
             json!(true)
         }
         "market" => {

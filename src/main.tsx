@@ -1,5 +1,6 @@
 import packageInfo from "../package.json";
 import { ExtensionChoice } from "./ExtensionChoice";
+import { ThemeOrder, type Theme, HOME_THEME_LIMIT } from "./ThemeOrder";
 import logLabels from "../runtime/log-labels.json";
 import { getPalette } from "./palette.js";
 import React, {
@@ -50,6 +51,7 @@ import {
   Trash2,
   Plus,
   ArrowUp,
+  ArrowUpDown,
   Palette,
   ChevronRight,
   ChevronDown,
@@ -172,7 +174,6 @@ function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => v
     </section>
   );
 }
-type Theme = { id: string; name: string; builtin: boolean; appearance: string };
 type ImportedTheme = {
   id: string;
   updated: boolean;
@@ -1025,6 +1026,7 @@ function App() {
     };
   }, []);
   const searchInput = useRef<HTMLInputElement>(null);
+  const [sorting, setSorting] = use(false);
   const [m, model] = use<Model>(),
     [page, go] = use(0),
     [status, report] = use<Dict>({}),
@@ -1539,6 +1541,7 @@ function App() {
     edit(restored);
   }
   function navigate(i: number) {
+    setSorting(false);
     search("");
     filter("全部");
     order("默认");
@@ -1647,7 +1650,7 @@ function App() {
     });
   }
   const [dragging, setDragging] = use(false);
-  const dropTarget = busy || saving || dialog ? null
+  const dropTarget = busy || saving || dialog || sorting ? null
     : page === 1 ? packageFilter
     : page === 2 || page === 5 ? wallpaperFilter : null;
   useEffect(() => {
@@ -1809,6 +1812,10 @@ function App() {
       : [];
   const actions = (
     <div className="actions">
+      <button disabled={themes.length < 2 || !!busy || saving} onClick={() => setSorting(true)}>
+        <ArrowUpDown />
+        自定义排序
+      </button>
       <button onClick={() => choose(true)} className="primary">
         <Plus />
         新建主题
@@ -1865,22 +1872,36 @@ function App() {
                 : undefined
         }
       >
-        <header>
-          <h1>{pages[page]}</h1>
-          {page === 0 ? (
-            <button onClick={() => check()}>
-              <RefreshCw />
-              检查状态
-            </button>
-          ) : page === 1 ? (
-            actions
-          ) : page === 3 || page === 4 ? (
-            <button onClick={() => load(page)}>
-              <RefreshCw />
-              刷新
-            </button>
-          ) : null}
-        </header>
+        {page === 1 && sorting ? (
+          <ThemeOrder
+            themes={themes}
+            thumbnail={(id) => <Art id={id} rev={rev} />}
+            cancel={() => setSorting(false)}
+            save={async (ordered) => {
+              await api("reorder_themes", { ids: ordered.map((t) => t.id) });
+              model((prev) => prev && { ...prev, themes: ordered });
+              setSorting(false);
+              toast("主题排序已保存");
+            }}
+          />
+        ) : (
+          <header>
+            <h1>{pages[page]}</h1>
+            {page === 0 ? (
+              <button onClick={() => check()}>
+                <RefreshCw />
+                检查状态
+              </button>
+            ) : page === 1 ? (
+              actions
+            ) : page === 3 || page === 4 ? (
+              <button onClick={() => load(page)}>
+                <RefreshCw />
+                刷新
+              </button>
+            ) : null}
+          </header>
+        )}
         {page === 0 && (
           <>
             <div className="hero">
@@ -1933,7 +1954,7 @@ function App() {
               </button>
             </div>
             <div className="grid home-themes">
-              {themes.slice(0, 7).map((t) => (
+              {themes.slice(0, HOME_THEME_LIMIT).map((t) => (
                 <button
                   className="tile"
                   key={t.id}
@@ -1953,7 +1974,7 @@ function App() {
             </div>
           </>
         )}
-        {page === 1 && (
+        {page === 1 && !sorting && (
           <>
             <div className="theme-toolbar">
               <div className="tabs" role="group" aria-label="主题来源">
