@@ -655,6 +655,19 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         "smoke" if state.isolated => {
             ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
             let window = app.get_webview_window("main").context("主窗口缺失")?;
+            let width = v["width"].as_u64().context("缺少内容区宽度")?;
+            let nav_width = v["navWidth"].as_u64().context("缺少侧栏宽度")?;
+            let title = window.title()?;
+            let scale = window.scale_factor()?;
+            let inner = window.inner_size()?.to_logical::<u32>(scale);
+            ensure!(
+                title == format!("Codex Skin · {} × {} px", inner.width, inner.height),
+                "标题栏 {title} 与窗口尺寸 {inner:?} 不一致"
+            );
+            ensure!(
+                (nav_width == 68) == (width < 1080) && v["navLabelVisible"] == (width >= 1080),
+                "窗口宽 {width} px 时侧栏状态不符，侧栏宽 {nav_width} px"
+            );
             let launched_silently = std::env::args().any(|a| a == "--background") && pref.silent;
             ensure!(
                 window.is_visible()? != launched_silently,
@@ -849,6 +862,7 @@ fn main() {
  if let Err(error) = prefs.window_size.apply(app.handle(), true) {
      eprintln!("无法应用主窗口尺寸，使用初始窗口设置。{error}");
  }
+ let _ = window_size::update_title(app.handle());
  if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
@@ -877,6 +891,10 @@ fn main() {
  })
  .on_window_event(|w,event|{
     match event {
+        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+            if w.label() == "main" => {
+            let _ = window_size::update_title(w.app_handle());
+        }
         #[cfg(not(target_os = "macos"))]
         tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{
             if std::env::var_os("CODEX_SKIN_SMOKE").is_some() && w.state::<Store>().isolated {
