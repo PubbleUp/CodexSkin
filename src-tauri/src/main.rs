@@ -6,6 +6,7 @@ mod dream_skin_market;
 mod dream_skin_package;
 mod settings;
 mod storage;
+mod theme_order;
 mod window_size;
 mod assets {
     pub fn dream_skin_default_image() -> (&'static str, &'static [u8]) {
@@ -161,6 +162,7 @@ impl Prefs {
 }
 mod tray;
 struct Store {
+    gateway: image_gateway::Client,
     dir: PathBuf,
     prefs: Mutex<Prefs>,
     http: reqwest::Client,
@@ -249,17 +251,6 @@ fn seed(dir: &Path) -> anyhow::Result<()> {
     }
     Ok(())
 }
-fn list(dir: &Path) -> anyhow::Result<Vec<Value>> {
-    let mut items = vec![];
-    for entry in fs::read_dir(dir.join("dream-skin/themes"))?.flatten() {
-        let id = entry.file_name().to_string_lossy().into_owned();
-        if let Ok(t) = library::load_stored_dream_skin_theme(dir, &id) {
-            items.push(json!({"id":id,"name":t.config.name,"builtin":builtin(&id),"appearance":t.config.extra_fields.get("appearance")}))
-        }
-    }
-    items.sort_by_key(|v| (v["builtin"] != true, v["id"].to_string()));
-    Ok(items)
-}
 fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
     let themes = if folder.ends_with("dream-skin/themes") {
         folder.to_owned()
@@ -282,7 +273,8 @@ fn import_plus(dir: &Path, folder: &Path) -> anyhow::Result<usize> {
         if let Ok(mut d) = library::load_stored_dream_skin_theme(base, &id) {
             d.config.id = fresh();
             packages::mark_independent(&mut d.config);
-            library::save_dream_skin_theme(dir, &d)?;
+            let item = library::save_dream_skin_theme(dir, &d)?;
+            theme_order::record(dir, &item.id, &[])?;
             count += 1;
         }
     }
@@ -372,6 +364,7 @@ async fn finish_import(
         let _ = app.emit("prefs-changed", next);
     }
     let merged = imported.remove_aliases(&state.dir)?;
+    theme_order::record(&state.dir, &imported.id, &imported.aliases)?;
     let current = next.as_ref().unwrap_or(pref);
     let refresh = imported.affects_current(pref, system_dark(app));
     if [&current.day, &current.night, &current.selected].contains(&&imported.id) {
@@ -396,6 +389,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     let _lock = if matches!(
         action,
         "save" | "import" | "install" | "delete" | "plus" | "prefs" | "thumbnail"
+            | "reorder_themes" | "overview"
     ) {
         Some(state.mutate.lock().await)
     } else {
@@ -403,9 +397,9 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
-        "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
+        "gateway_overview" | "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
-            return image_gateway::action(app, state, action, v).await,
+            return image_gateway::action(state, action, v).await,
         "environment_time" => {
             ensure!(!state.isolated, "隔离模式下无法访问 Codex 配置");
             let omit = v.get("omit")
@@ -459,8 +453,12 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         "overview" => {
             return Ok(
-                json!({"themes":list(dir)?,"prefs":pref,"dark":system_dark(app),"macHost":cfg!(target_os="macos"),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
+                json!({"themes":theme_order::ordered_list(dir)?,"prefs":pref,"dark":system_dark(app),"macHost":cfg!(target_os="macos"),"auto":!state.isolated&&app.autolaunch().is_enabled().unwrap_or(false),"dir":dir,"gallery":dream_skin_community::COMMUNITY_GALLERY_URL,"studio":dream_skin_community::COMMUNITY_STUDIO_URL,"market":dream_skin_market::DEFAULT_MARKET_REPOSITORY_URL,"smoke":state.isolated&&std::env::var_os("CODEX_SKIN_SMOKE").is_some(),"isolated":state.isolated}),
             );
+        }
+        "reorder_themes" => {
+            theme_order::reorder(dir, serde_json::from_value(v["ids"].clone())?)?;
+            return Ok(json!(true));
         }
         "check" | "apply" => {
             return Ok(state
@@ -560,18 +558,17 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             } else {
                 source.context("请选择壁纸")?.image_path
             };
-            json!(
-                library::save_with_defaults(
-                    dir,
-                    &library::DreamSkinThemeDraft {
-                        config,
-                        image_path,
-                        builtin: false
-                    },
-                    Some(&defaults)
-                )?
-                .id
-            )
+            let item = library::save_with_defaults(
+                dir,
+                &library::DreamSkinThemeDraft {
+                    config,
+                    image_path,
+                    builtin: false,
+                },
+                Some(&defaults),
+            )?;
+            theme_order::record(dir, &item.id, &[])?;
+            json!(item.id)
         }
         "plus" => json!(import_plus(dir, path)?),
         "import" => {
@@ -588,6 +585,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 "请先替换日间、夜间或手动选中的主题"
             );
             library::delete_dream_skin_theme(dir, id, None)?;
+            theme_order::remove(dir, id)?;
             json!(true)
         }
         "market" => {
@@ -655,6 +653,19 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         "smoke" if state.isolated => {
             ensure!(std::env::var_os("CODEX_SKIN_SMOKE").is_some(), "未启用自测");
             let window = app.get_webview_window("main").context("主窗口缺失")?;
+            let width = v["width"].as_u64().context("缺少内容区宽度")?;
+            let nav_width = v["navWidth"].as_u64().context("缺少侧栏宽度")?;
+            let title = window.title()?;
+            let scale = window.scale_factor()?;
+            let inner = window.inner_size()?.to_logical::<u32>(scale);
+            ensure!(
+                title == format!("Codex Skin · {} × {} px", inner.width, inner.height),
+                "标题栏 {title} 与窗口尺寸 {inner:?} 不一致"
+            );
+            ensure!(
+                (nav_width == 68) == (width < 1080) && v["navLabelVisible"] == (width >= 1080),
+                "窗口宽 {width} px 时侧栏状态不符，侧栏宽 {nav_width} px"
+            );
             let launched_silently = std::env::args().any(|a| a == "--background") && pref.silent;
             ensure!(
                 window.is_visible()? != launched_silently,
@@ -849,8 +860,9 @@ fn main() {
  if let Err(error) = prefs.window_size.apply(app.handle(), true) {
      eprintln!("无法应用主窗口尺寸，使用初始窗口设置。{error}");
  }
+ let _ = window_size::update_title(app.handle());
  if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
- app.manage(Store{dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
+ app.manage(Store{gateway:Default::default(),dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
  image_gateway::init(app.handle());
  let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
@@ -877,6 +889,10 @@ fn main() {
  })
  .on_window_event(|w,event|{
     match event {
+        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+            if w.label() == "main" => {
+            let _ = window_size::update_title(w.app_handle());
+        }
         #[cfg(not(target_os = "macos"))]
         tauri::WindowEvent::Focused(false) if w.label()=="tray"=>{
             if std::env::var_os("CODEX_SKIN_SMOKE").is_some() && w.state::<Store>().isolated {

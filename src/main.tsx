@@ -1,5 +1,7 @@
 import packageInfo from "../package.json";
+import { GatewayOverview } from "./GatewayOverview";
 import { ExtensionChoice } from "./ExtensionChoice";
+import { ThemeOrder, type Theme, HOME_THEME_LIMIT } from "./ThemeOrder";
 import logLabels from "../runtime/log-labels.json";
 import { getPalette } from "./palette.js";
 import React, {
@@ -22,6 +24,7 @@ import {
   SunMoon,
   Plug,
   Puzzle,
+  Network,
   Settings,
   Info,
   Sun,
@@ -50,8 +53,12 @@ import {
   Trash2,
   Plus,
   ArrowUp,
+  ArrowUpDown,
   Palette,
   ChevronRight,
+  ChevronDown,
+  Film,
+  FlaskConical,
   Search,
   Power,
   CloudDownload,
@@ -69,8 +76,8 @@ const logStyles = ["formal", "friendly", "playful"];
 const defaultWindowSize = { min_width: 940, min_height: 660, width: 1150, height: 785 };
 type WindowSize = typeof defaultWindowSize;
 const windowSizeGroups = [
-  { label: "默认尺寸", fields: [["width", "默认宽度", 720], ["height", "默认高度", 480]] },
-  { label: "最小尺寸", fields: [["min_width", "最小宽度", 720], ["min_height", "最小高度", 480]] },
+  { label: "默认尺寸", hint: "下次启动生效", fields: [["width", "默认宽度", 720], ["height", "默认高度", 480]] },
+  { label: "最小尺寸", hint: "保存后生效", fields: [["min_width", "最小宽度", 720], ["min_height", "最小高度", 480]] },
 ] as const;
 const windowSizeFields = windowSizeGroups.map(({ fields }) => fields).flat();
 
@@ -105,36 +112,37 @@ function WindowSizeSettings({ saved = defaultWindowSize, save }: {
           setBusy(false);
         }
       }}>
-      <div className="window-size-summary">
+      <div className="window-size-heading">
         <b>主窗口尺寸</b>
-        <small>最小尺寸保存后生效，默认尺寸下次启动时生效。窗口会适应屏幕可用空间。</small>
-      </div>
-      <div className="window-size-editor">
-        <span className="window-size-axis">宽度（px）</span>
-        <span className="window-size-axis">高度（px）</span>
-        {windowSizeGroups.map(({ label, fields }) => (
-          <React.Fragment key={label}>
-            <span className="window-size-label">{label}</span>
-            {fields.map(([key, name, min]) => (
-              <input key={key} aria-label={`${name}（px）`} type="number" min={min} max={16384} step={1}
-                disabled={busy} value={size[key] || ""} onChange={(e) => {
-                  edit({ ...size, [key]: Number(e.target.value) });
-                  setError("");
-                }} />
-            ))}
-          </React.Fragment>
-        ))}
+        <span>宽 × 高（px）</span>
         <div className="window-size-actions">
           <button type="button" className="window-size-reset" disabled={busy || isDefault}
             onClick={() => { edit(defaultWindowSize); setError(""); }}>
-            恢复默认
+            <RotateCcw />恢复默认
           </button>
           <button type="submit" className="primary" disabled={busy || !changed || !!warning}>
             {busy ? "保存中…" : "保存尺寸"}
           </button>
         </div>
-        {(warning || error) && <small role="alert">{warning || error}</small>}
       </div>
+      {windowSizeGroups.map(({ label, hint, fields }) => (
+        <div key={label} className="window-size-group" role="group" aria-label={label}>
+          <div>{label}<small>{hint}</small></div>
+          <div className="window-size-pair">
+            {fields.map(([key, name, min], index) => (
+              <React.Fragment key={key}>
+                {index > 0 && <span aria-hidden="true">×</span>}
+                <input aria-label={`${name}（px）`} type="number" min={min} max={16384} step={1}
+                  disabled={busy} value={size[key] || ""} onChange={(e) => {
+                    edit({ ...size, [key]: Number(e.target.value) });
+                    setError("");
+                  }} />
+              </React.Fragment>
+            ))}
+          </div>
+        </div>
+      ))}
+      {(warning || error) && <small role="alert">{warning || error}</small>}
     </form>
   );
 }
@@ -168,7 +176,6 @@ function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => v
     </section>
   );
 }
-type Theme = { id: string; name: string; builtin: boolean; appearance: string };
 type ImportedTheme = {
   id: string;
   updated: boolean;
@@ -201,6 +208,7 @@ const pages = [
   "壁纸与外观",
   "Codex 连接",
   "扩展设置",
+  "网关配置",
   "系统设置",
   "关于与更新",
 ];
@@ -213,6 +221,7 @@ const icons = [
   SunMoon,
   Plug,
   Puzzle,
+  Network,
   Settings,
   Info,
 ];
@@ -901,11 +910,15 @@ function EditorTools({
     </>
   );
 }
-function ThemeMenu({
+function ActionMenu({
   name,
+  triggerContent,
+  disabled,
   children,
 }: {
   name: string;
+  triggerContent?: React.ReactNode;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   const [shown, show] = use(false);
@@ -925,8 +938,9 @@ function ThemeMenu({
     const up = below < panel.offsetHeight && above > below;
     panel.style.maxHeight = `${up ? above : below}px`;
     panel.style.top = `${up ? rect.top - panel.offsetHeight - 6 : rect.bottom + 6}px`;
-    panel.style.left = `${Math.max(8, rect.right - panel.offsetWidth)}px`;
-    panel.querySelector("button")?.focus({ preventScroll: true });
+    const left = triggerContent ? rect.left : rect.right - panel.offsetWidth;
+    panel.style.left = `${Math.max(8, Math.min(left, innerWidth - panel.offsetWidth - 8))}px`;
+    panel.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
     function dismiss(event: Event) {
       const target = event.target as Node;
       if (!button.contains(target) && !panel.contains(target)) show(false);
@@ -946,9 +960,11 @@ function ThemeMenu({
     <>
       <button
         ref={trigger}
-        className="icon-button theme-more"
-        title="更多操作"
-        aria-label={`${name}的更多操作`}
+        type="button"
+        disabled={disabled}
+        className={triggerContent ? "action-trigger" : "icon-button theme-more"}
+        title={triggerContent ? undefined : "更多操作"}
+        aria-label={triggerContent ? undefined : `${name}的更多操作`}
         aria-haspopup="menu"
         aria-expanded={shown}
         onClick={() => show(!shown)}
@@ -959,12 +975,12 @@ function ThemeMenu({
           }
         }}
       >
-        <Ellipsis />
+        {triggerContent ?? <Ellipsis />}
       </button>
       {shown && (
         <div
           ref={menu}
-          className="theme-menu"
+          className="action-menu"
           role="menu"
           aria-label={name}
           onClick={(e) => {
@@ -977,8 +993,9 @@ function ThemeMenu({
               return;
             }
             const items = Array.from(
-              e.currentTarget.querySelectorAll("button"),
+              e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"),
             );
+            if (!items.length) return;
             const i = items.indexOf(e.target as HTMLButtonElement);
             const next: Record<string, number> = {
               ArrowDown: (i + 1) % items.length,
@@ -1000,7 +1017,20 @@ function ThemeMenu({
 }
 
 function App() {
+  useLayoutEffect(() => {
+    // Use the full viewport width even when WebKit reserves a scrollbar gutter.
+    const syncSidebar = () => {
+      document.documentElement.classList.toggle("compact-nav", window.innerWidth < 1080);
+    };
+    syncSidebar();
+    window.addEventListener("resize", syncSidebar);
+    return () => {
+      window.removeEventListener("resize", syncSidebar);
+      document.documentElement.classList.remove("compact-nav");
+    };
+  }, []);
   const searchInput = useRef<HTMLInputElement>(null);
+  const [sorting, setSorting] = use(false);
   const [m, model] = use<Model>(),
     [page, go] = use(0),
     [status, report] = use<Dict>({}),
@@ -1138,6 +1168,9 @@ function App() {
     jump(undefined);
   }, [destination, tab, page]);
   const [saving, setSaving] = use(false);
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [page]);
   const photoInput = useRef<HTMLInputElement>(null);
   const [beforeReset, setBeforeReset] = use<Dict>();
   async function reload() {
@@ -1182,7 +1215,11 @@ function App() {
       if (data.smoke) {
         await new Promise((r) => setTimeout(r, 400));
         const view = document.body.innerText.slice(0, 400);
-        const previous = await api("smoke");
+        const previous = await api("smoke", {
+          width: window.innerWidth,
+          navWidth: document.querySelector("nav")?.offsetWidth,
+          navLabelVisible: !!document.querySelector<HTMLElement>("nav button span")?.offsetWidth,
+        });
         const saved = await reload();
         await openEditor(saved.prefs.selected);
         await new Promise((r) => setTimeout(r, 450));
@@ -1508,6 +1545,7 @@ function App() {
     edit(restored);
   }
   function navigate(i: number) {
+    setSorting(false);
     search("");
     filter("全部");
     order("默认");
@@ -1616,7 +1654,7 @@ function App() {
     });
   }
   const [dragging, setDragging] = use(false);
-  const dropTarget = busy || saving || dialog ? null
+  const dropTarget = busy || saving || dialog || sorting ? null
     : page === 1 ? packageFilter
     : page === 2 || page === 5 ? wallpaperFilter : null;
   useEffect(() => {
@@ -1778,6 +1816,10 @@ function App() {
       : [];
   const actions = (
     <div className="actions">
+      <button disabled={themes.length < 2 || !!busy || saving} onClick={() => setSorting(true)}>
+        <ArrowUpDown />
+        自定义排序
+      </button>
       <button onClick={() => choose(true)} className="primary">
         <Plus />
         新建主题
@@ -1791,10 +1833,10 @@ function App() {
   if (!m) return <div className="loading">{msg || "正在打开主题库…"}</div>;
   return (
     <>
-      <nav>
+      <nav aria-label="主导航">
         <div className="brand">
-          <img src="/logo.svg" />
-          Codex Skin
+          <img src="/logo.svg" alt="Codex Skin" />
+          <span aria-hidden="true">Codex Skin</span>
         </div>
         {pages.map((label, i) => {
           const Icon = icons[i];
@@ -1805,18 +1847,20 @@ function App() {
               )}
               <button
                 className={page === i ? "selected" : ""}
+                aria-current={page === i ? "page" : undefined}
+                aria-label={label}
                 onClick={() => navigate(i)}
               >
                 <Icon />
-                {label}
+                <span>{label}</span>
               </button>
             </React.Fragment>
           );
         })}
         <div className="bottom">
-          <button onClick={() => navigate(6)}>
+          <button aria-label={statusText} onClick={() => navigate(6)}>
             <i className={applied ? "dot live" : "dot"} />
-            {statusText}
+            <span>{statusText}</span>
           </button>
           <small>Codex Skin　{packageInfo.version}</small>
         </div>
@@ -1832,22 +1876,38 @@ function App() {
                 : undefined
         }
       >
-        <header>
-          <h1>{pages[page]}</h1>
-          {page === 0 ? (
-            <button onClick={() => check()}>
-              <RefreshCw />
-              检查状态
-            </button>
-          ) : page === 1 ? (
-            actions
-          ) : page === 3 || page === 4 ? (
-            <button onClick={() => load(page)}>
-              <RefreshCw />
-              刷新
-            </button>
-          ) : null}
-        </header>
+        {page === 8 ? (
+          <GatewayOverview isolated={m.isolated} openSettings={() => navigate(7)} />
+        ) : page === 1 && sorting ? (
+          <ThemeOrder
+            themes={themes}
+            thumbnail={(id) => <Art id={id} rev={rev} />}
+            cancel={() => setSorting(false)}
+            save={async (ordered) => {
+              await api("reorder_themes", { ids: ordered.map((t) => t.id) });
+              model((prev) => prev && { ...prev, themes: ordered });
+              setSorting(false);
+              toast("主题排序已保存");
+            }}
+          />
+        ) : (
+          <header>
+            <h1>{pages[page]}</h1>
+            {page === 0 ? (
+              <button onClick={() => check()}>
+                <RefreshCw />
+                检查状态
+              </button>
+            ) : page === 1 ? (
+              actions
+            ) : page === 3 || page === 4 ? (
+              <button onClick={() => load(page)}>
+                <RefreshCw />
+                刷新
+              </button>
+            ) : null}
+          </header>
+        )}
         {page === 0 && (
           <>
             <div className="hero">
@@ -1900,7 +1960,7 @@ function App() {
               </button>
             </div>
             <div className="grid home-themes">
-              {themes.slice(0, 7).map((t) => (
+              {themes.slice(0, HOME_THEME_LIMIT).map((t) => (
                 <button
                   className="tile"
                   key={t.id}
@@ -1913,14 +1973,14 @@ function App() {
                   </b>
                 </button>
               ))}
-              <button className="new" onClick={() => choose(true)}>
+              <button className="new" title="从图片或视频新建主题" onClick={() => choose(true)}>
                 <ImagePlus />
-                从图片或视频新建
+                新建主题
               </button>
             </div>
           </>
         )}
-        {page === 1 && (
+        {page === 1 && !sorting && (
           <>
             <div className="theme-toolbar">
               <div className="tabs" role="group" aria-label="主题来源">
@@ -1998,7 +2058,7 @@ function App() {
                         应用
                       </button>
                       <button onClick={() => openEditor(t.id)}>编辑</button>
-                      <ThemeMenu name={t.name}>
+                      <ActionMenu name={t.name}>
                         <button
                           role="menuitem"
                           tabIndex={-1}
@@ -2048,7 +2108,7 @@ function App() {
                             </button>
                           </>
                         )}
-                      </ThemeMenu>
+                      </ActionMenu>
                     </div>
                   </div>
                 </section>
@@ -2074,7 +2134,7 @@ function App() {
                 </button>
               )}
               <button
-                className={page === 2 ? "editor-save" : undefined}
+                className="editor-save"
                 disabled={saving}
                 onClick={() => persist()}
               >
@@ -2123,7 +2183,7 @@ function App() {
                     />
                   </div>
                   {page === 5 && (
-                    <small>本地预览 · 应用后在 Codex 中查看完整效果</small>
+                    <small className="preview-caption">本地预览 · 应用后在 Codex 中查看完整效果</small>
                   )}
                   {page === 2 && beforeReset && (
                     <div className="reset-note" role="status">
@@ -2495,18 +2555,21 @@ function App() {
         {(page === 3 || page === 4) && (
           <>
             <div className="tools">
-              <Search />
-              <input
-                placeholder="搜索名称、作者或标签"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-              <select value={category} onChange={(e) => filter(e.target.value)}>
+              <div className="theme-search">
+                <Search />
+                <input
+                  aria-label="搜索名称、作者或标签"
+                  placeholder="搜索名称、作者或标签"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+              </div>
+              <select aria-label="主题分类" value={category} onChange={(e) => filter(e.target.value)}>
                 {["全部", ...categories].map((v) => (
                   <option key={v}>{v}</option>
                 ))}
               </select>
-              <select value={sort} onChange={(e) => order(e.target.value)}>
+              <select aria-label="排序方式" value={sort} onChange={(e) => order(e.target.value)}>
                 {[
                   "默认",
                   "名称",
@@ -2659,7 +2722,7 @@ function App() {
             <EnvironmentTime isolated={m.isolated} />
           </div>
         )}
-        {page === 8 && (
+        {page === 9 && (
           <div className="box">
             <Row title="程序外观">
               <select
@@ -2693,20 +2756,24 @@ function App() {
             </Row>
             <Row
               title="关闭窗口后常驻"
-              desc="关闭窗口后皮肤继续生效。请从 Windows 系统托盘或 macOS 右上角菜单栏打开 Codex Skin，选择「恢复外观并退出」关闭皮肤。若 Codex 仍在运行，已启用的网关会在后台继续服务，直到 Codex 完全退出。"
+              desc={`关闭窗口后皮肤仍生效。要关闭皮肤，请在${m.macHost ? "菜单栏" : "系统托盘"}的 Codex Skin 中选择「恢复外观并退出」。已启用的网关会继续运行，直到 Codex 完全退出。`}
             >
-              <span>始终开启</span>
+              <span className="resident-status">始终开启</span>
             </Row>
             <Row title="配置与主题库" desc={m.dir}>
               {null}
             </Row>
           </div>
         )}
-        {page === 9 && (
-          <div className="box">
-            <img width="72" src="/logo.svg" />
-            <h2>Codex Skin</h2>
-            <p>{packageInfo.version}　·　PubbleUp　·　AGPL-3.0-only</p>
+        {page === 10 && (
+          <div className="box about">
+            <div className="about-brand">
+              <img width="48" src="/logo.svg" alt="" />
+              <div>
+                <h2>Codex Skin</h2>
+                <small>{packageInfo.version}　·　PubbleUp　·　AGPL-3.0-only</small>
+              </div>
+            </div>
             <p>
               基于 CodexPlusPlus 和 Codex Dream Skin Studio
               的开源皮肤组件。独立项目，与 OpenAI 无隶属关系。
@@ -2854,7 +2921,7 @@ function GatewayError({ message }: { message?: string }) {
   const code = detail.match(/返回 HTTP (\d{3})/)?.[1];
   let summary = detail;
   if (detail.includes("旧版网关") || detail.includes("旧网关退出")) {
-    summary = "请退出 Codex，等待重连";
+    summary = "等待网关交接";
   } else if (detail.includes("配置已变化")) {
     summary = "Codex 配置已变化";
   } else if (detail.includes("本地网关未就绪")) {
@@ -2951,8 +3018,22 @@ type ImageConfig = {
   apiLogin: boolean;
   enabled: boolean;
 };
-type ImageStatus = ImageConfig & {
+type GatewayStatus = {
   running: boolean;
+  pendingUpgrade?: boolean;
+  statusUnknown?: boolean;
+};
+
+const handoffHint = "升级期间设置只读。请保持 Codex Skin 打开，完全退出 Codex，等此提示消失后再打开。";
+
+function serviceLabel(status?: GatewayStatus & { enabled: boolean }) {
+  if (!status?.enabled) return "未启用";
+  if (status.statusUnknown) return "状态未知";
+  if (!status.running) return "未连接";
+  return status.pendingUpgrade ? "旧版运行中" : "运行中";
+}
+
+type ImageStatus = ImageConfig & GatewayStatus & {
   hasKey: boolean;
   error: string;
   chatSeen: boolean;
@@ -2983,7 +3064,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!saved?.enabled || busy || isolated) return;
+    if ((!saved?.enabled && !saved?.pendingUpgrade) || busy || isolated) return;
     let active = true;
     const timer = window.setInterval(async () => {
       try {
@@ -3000,7 +3081,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [saved?.enabled, saved?.error, busy, isolated]);
+  }, [saved?.enabled, saved?.pendingUpgrade, saved?.error, busy, isolated]);
 
   function change(patch: Partial<ImageConfig>) {
     if (!draft) return;
@@ -3015,7 +3096,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   }
 
   async function run(action: string, enable = false, animated = false) {
-    if (!saved || !draft || isolated || busy) return;
+    if (!saved || saved.pendingUpgrade || !draft || isolated || busy) return;
     setBusy(animated ? "gif_test" : action);
     setError("");
     setNotice("");
@@ -3062,7 +3143,7 @@ function ImageService({ isolated }: { isolated: boolean }) {
   const ready = draft?.baseUrl.trim() && (hasKey || key.trim());
   return (
     <section className="extension-card image-service" aria-label="生图工具">
-      <fieldset disabled={isolated || !!busy || !saved}>
+      <fieldset disabled={isolated || !!busy || !saved || saved.pendingUpgrade}>
         <div className="ext-heading">
           <ImagePlus />
           <h3>生图工具</h3>
@@ -3072,10 +3153,11 @@ function ImageService({ isolated }: { isolated: boolean }) {
         </div>
         <small className="gateway-state" role="status">
           <span className={saved?.running ? "running" : ""}>
-            {saved?.running ? "运行中" : saved?.enabled ? "未连接" : "未启用"}
+            {serviceLabel(saved)}
           </span>
           {isolated ? "隔离模式下不可用"
             : !saved ? (error ? "配置加载失败" : "正在读取配置…")
+            : saved.pendingUpgrade ? handoffHint
             : !saved.enabled ? "为 Codex 的原生生图工具配置图片服务。"
             : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : saved.imageCount ? `原生图片请求 ${saved.imageCount} 次，最近一次${saved.lastImage}`
@@ -3115,15 +3197,22 @@ function ImageService({ isolated }: { isolated: boolean }) {
             {preview && <img alt="生图测试结果" src={preview} />}
             {notice && !isolated && <small role="status">{notice}</small>}
             <div className="ext-footer">
-              <button disabled={!ready} title="测试连接并拉取模型" onClick={() => run("image_models")}>
-                <RefreshCw />{busy === "image_models" ? "连接中…" : "测试连接"}
-              </button>
-              <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test")}>
-                <ImagePlus />{busy === "image_test" ? "生成中…" : "测试生图"}
-              </button>
-              <button disabled={!ready || !draft.model.trim()} onClick={() => run("image_test", false, true)}>
-                {busy === "gif_test" ? "生成中…" : "测试动图"}
-              </button>
+              <ActionMenu name="生图工具测试" disabled={!ready}
+                triggerContent={<>
+                  <FlaskConical />
+                  {busy === "image_models" ? "连接中…" : busy === "image_test" || busy === "gif_test" ? "生成中…" : "测试"}
+                  <ChevronDown />
+                </>}>
+                <button role="menuitem" tabIndex={-1} title="测试连接并拉取模型" onClick={() => run("image_models")}>
+                  <RefreshCw />测试连接
+                </button>
+                <button role="menuitem" tabIndex={-1} disabled={!draft.model.trim()} onClick={() => run("image_test")}>
+                  <ImagePlus />测试生图
+                </button>
+                <button role="menuitem" tabIndex={-1} disabled={!draft.model.trim()} onClick={() => run("image_test", false, true)}>
+                  <Film />测试动图
+                </button>
+              </ActionMenu>
               <button className="primary" disabled={!ready || !draft.model.trim()}
                 onClick={() => run("image_save", saved.enabled)}>
                 <Check />{busy === "image_save" ? "保存中…" : saved.enabled && !saved.running ? "保存并重新连接" : "保存配置"}
@@ -3142,8 +3231,7 @@ type SearchConfig = {
   limit: number;
   enabled: boolean;
 };
-type SearchStatus = SearchConfig & {
-  running: boolean;
+type SearchStatus = SearchConfig & GatewayStatus & {
   keys: string[];
   count: number;
   last: string | null;
@@ -3182,10 +3270,10 @@ function SearchService({ isolated }: { isolated: boolean }) {
       }
     }
     if (!saved) void refresh();
-    const timer = saved?.enabled && !busy && !isolated
+    const timer = (saved?.enabled || saved?.pendingUpgrade) && !busy && !isolated
       ? window.setInterval(refresh, 2500) : undefined;
     return () => { active = false; window.clearInterval(timer); };
-  }, [!!saved, saved?.enabled, saved?.error, busy, isolated]);
+  }, [!!saved, saved?.enabled, saved?.pendingUpgrade, saved?.error, busy, isolated]);
 
   function change(patch: Partial<SearchConfig>) {
     if (!draft) return;
@@ -3198,7 +3286,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
     setPreview(undefined);
   }
   async function run(action: string, enabled = !!saved?.enabled) {
-    if (isolated || !saved || !draft || busy) return;
+    if (isolated || !saved || saved.pendingUpgrade || !draft || busy) return;
     setBusy(action);
     setError("");
     setNotice("");
@@ -3242,7 +3330,7 @@ function SearchService({ isolated }: { isolated: boolean }) {
   const ready = !!(hasKey || key.trim());
   return (
     <section className="extension-card image-service" aria-label="联网搜索">
-      <fieldset disabled={isolated || !!busy || !saved}>
+      <fieldset disabled={isolated || !!busy || !saved || saved.pendingUpgrade}>
         <div className="ext-heading">
           <Globe />
           <h3>联网搜索</h3>
@@ -3253,9 +3341,10 @@ function SearchService({ isolated }: { isolated: boolean }) {
         </div>
         <small className="gateway-state" role="status">
           <span className={saved?.running ? "running" : ""}>
-            {saved?.running ? "运行中 · " + saved.provider : saved?.enabled ? "未连接" : "未启用"}
+            {serviceLabel(saved)}{saved?.running && " · " + saved.provider}
           </span>
           {isolated ? "隔离模式下不可用" : !saved ? "正在读取配置…"
+            : saved.pendingUpgrade ? handoffHint
             : !saved.enabled ? "为第三方 Responses 中转提供联网搜索。"
             : !saved.running ? "若未自动恢复，请检查配置后重新连接。"
             : "已接管 " + saved.count + " 次搜索" + (saved.last ? " · " + saved.last : "")}

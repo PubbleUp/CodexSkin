@@ -128,14 +128,13 @@ impl Turn {
         }
         Ok(())
     }
-    async fn send(&self) -> Result<reqwest::Response> {
-        self.http
+    async fn send(&self) -> Result<chat::Reply> {
+        let request = self
+            .http
             .post(&self.url)
             .headers(self.headers.clone())
-            .json(&self.body)
-            .send()
-            .await
-            .map_err(|_| anyhow!("无法连接原对话服务"))
+            .json(&self.body);
+        chat::send(request, &self.monitor).await
     }
 
     async fn execute(&mut self, item: &Value) -> Result<Value> {
@@ -267,6 +266,7 @@ pub(super) async fn handle(
             upstream,
             path,
             Request::from_parts(parts, Body::from(bytes)),
+            &monitor,
         )
         .await;
     };
@@ -280,6 +280,7 @@ pub(super) async fn handle(
             upstream,
             path,
             Request::from_parts(parts, Body::from(bytes)),
+            &monitor,
         )
         .await;
     }
@@ -307,11 +308,11 @@ pub(super) async fn handle(
     }
     loop {
         let res = turn.send().await?;
-        let status = res.status();
-        let mut headers = res.headers().clone();
+        let status = res.response.status();
+        let mut headers = res.response.headers().clone();
         proxy::strip(&mut headers, false);
         headers.remove(header::CONTENT_LENGTH);
-        if status.is_success() && is_stream(&headers) {
+        if res.is_stream() {
             let (tx, rx) = mpsc::channel::<Vec<u8>>(8);
             tokio::spawn(async move {
                 tokio::select! {
@@ -319,7 +320,11 @@ pub(super) async fn handle(
                     _=tx.closed()=>{},
                     result=stream(&mut turn,res,&tx)=>if let Err(e)=result{
                         turn.status(e.to_string());
-                        let _=emit(&tx,json!({"type":"error","code":"search_gateway_error","message":e.to_string()})).await;
+                        // A timeout after headers must end the stream without a
+                        // synthetic model error. Codex decides whether to retry.
+                        if !e.is::<chat::Deadline>() {
+                            let _=emit(&tx,json!({"type":"error","code":"search_gateway_error","message":e.to_string()})).await;
+                        }
                     }
                 }
             });
@@ -359,15 +364,9 @@ fn has_output(value: &Value) -> bool {
         .iter()
         .any(|list| list.as_array().is_some_and(|items| !items.is_empty()))
 }
-fn is_stream(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|h| h.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"))
-}
-async fn read(mut res: reqwest::Response) -> Result<Vec<u8>> {
+async fn read(mut res: chat::Reply) -> Result<Vec<u8>> {
     let mut raw = Vec::new();
-    while let Some(chunk) = res.chunk().await.map_err(|_| anyhow!("读取对话响应失败"))? {
+    while let Some(chunk) = res.chunk().await? {
         ensure!(raw.len() + chunk.len() <= LIMIT, "对话响应过大");
         raw.extend_from_slice(&chunk);
     }
@@ -382,12 +381,12 @@ async fn emit(tx: &Sink, event: Value) -> Result<()> {
 
 // Defer lifecycle events until we know whether the round contains internal
 // calls. Once a visible item starts, never retry or replay the upstream turn.
-async fn stream(turn: &mut Turn, mut res: reqwest::Response, tx: &Sink) -> Result<()> {
+async fn stream(turn: &mut Turn, mut res: chat::Reply, tx: &Sink) -> Result<()> {
     'round: loop {
-        if !res.status().is_success() {
-            bail!("对话服务返回 HTTP {}", res.status().as_u16())
+        if !res.response.status().is_success() {
+            bail!("对话服务返回 HTTP {}", res.response.status().as_u16())
         }
-        if !is_stream(res.headers()) {
+        if !res.is_stream() {
             let mut value: Value =
                 serde_json::from_slice(&read(res).await?).context("无法读取搜索续接响应")?;
             if turn.complete(&mut value).await? {
@@ -408,7 +407,7 @@ async fn stream(turn: &mut Turn, mut res: reqwest::Response, tx: &Sink) -> Resul
         let mut completed_size = 0;
         let mut data = Vec::new();
         let mut offset = 0;
-        while let Some(chunk) = res.chunk().await.map_err(|_| anyhow!("对话流已断开"))? {
+        while let Some(chunk) = res.chunk().await? {
             buffer.extend_from_slice(&chunk);
             ensure!(buffer.len() + held + data.len() <= LIMIT, "对话事件过大");
             while let Some(n) = buffer[offset..].iter().position(|b| *b == b'\n') {
@@ -444,10 +443,15 @@ async fn stream(turn: &mut Turn, mut res: reqwest::Response, tx: &Sink) -> Resul
                     serde_json::from_slice(&data).map_err(|_| anyhow!("无效的对话流事件"))?;
                 data.clear();
                 let kind = event["type"].as_str().unwrap_or("");
+                if chat::heartbeat(kind) {
+                    let _ = tx.try_send(b": keepalive\n\n".to_vec());
+                    continue;
+                }
                 if matches!(kind, "error" | "response.failed" | "response.incomplete") {
                     if turn.domains.is_none() && unsupported(&event) {
                         if !committed && !has_output(&event) && kind != "response.incomplete" {
                             turn.replace()?;
+                            drop(res);
                             res = turn.send().await?;
                             continue 'round;
                         }
@@ -459,6 +463,8 @@ async fn stream(turn: &mut Turn, mut res: reqwest::Response, tx: &Sink) -> Resul
                     return emit(tx, event).await;
                 }
                 if kind == "response.completed" {
+                    // End this upstream request before doing external searches.
+                    drop(res);
                     let response = &mut event["response"];
                     if !items.is_empty() && response["output"].as_array().is_none_or(Vec::is_empty)
                     {
@@ -506,7 +512,7 @@ async fn stream(turn: &mut Turn, mut res: reqwest::Response, tx: &Sink) -> Resul
                 }
                 let setup = matches!(
                     kind,
-                    "response.created" | "response.in_progress" | "response.queued" | "ping"
+                    "response.created" | "response.in_progress" | "response.queued"
                 );
                 let reasoning =
                     event["item"]["type"] == "reasoning" || kind.starts_with("response.reasoning");

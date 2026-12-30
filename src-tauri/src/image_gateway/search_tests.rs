@@ -344,3 +344,42 @@ async fn dropping_stream_cancels_pending_search_and_continuation() -> Result<()>
     assert_eq!(count.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn stalled_search_continuation_closes_stream_without_replaying_search() -> Result<()> {
+    let server = provider_server().await?;
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let relay = serve(Router::new().route(
+        "/responses",
+        post(move || {
+            let round = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if round > 0 {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                sse(vec![json!({"type":"response.completed","response":{"output":[call("search")]}})])
+            }
+        }),
+    ))
+    .await?;
+    let monitor = proxy::Monitor::default();
+    monitor.lock().unwrap().policy.headers = Duration::from_millis(250);
+    let req = axum::extract::Request::builder()
+        .method("POST")
+        .uri("/responses")
+        .body(axum::body::Body::from(
+            json!({"stream":true,"input":"test","tools":[{"type":"web_search"}]}).to_string(),
+        ))?;
+    let response = responses::handle(
+        proxy::client()?, &relay, "responses", req,
+        Arc::new(service(&server, Provider::Tavily, Mode::Direct)), monitor.clone(),
+    ).await?;
+    let body = tokio::time::timeout(Duration::from_secs(2), collect(response)).await??;
+    assert!(body.is_empty());
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    let activity = monitor.lock().unwrap();
+    assert_eq!(activity.searches, 1);
+    assert!(activity.search_status.contains("响应头超时"));
+    Ok(())
+}

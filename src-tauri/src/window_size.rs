@@ -2,6 +2,17 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalSize, Manager};
 
+// Use the same logical client area as the size settings and CSS breakpoints.
+pub(crate) fn update_title(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("main") {
+        let size = window.inner_size()?.to_logical::<u32>(window.scale_factor()?);
+        if size.width > 0 && size.height > 0 {
+            window.set_title(&format!("Codex Skin · {} × {} px", size.width, size.height))?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct WindowSize {

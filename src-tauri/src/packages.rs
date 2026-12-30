@@ -91,7 +91,7 @@ fn local_id(source_id: &str) -> String {
 pub struct ImportedTheme {
     pub id: String,
     pub updated: bool,
-    aliases: Vec<String>,
+    pub(crate) aliases: Vec<String>,
 }
 
 impl ImportedTheme {

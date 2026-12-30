@@ -13,7 +13,8 @@ const CONTROL: &str = "gateway-control.json";
 const OWNER: &str = "gateway-owner.lock";
 const UI: &str = "gateway-ui.lock";
 const ERROR: &str = "gateway-recovery-error.txt";
-const UPGRADING: &str = "旧版网关仍在运行。请完全退出 Codex 并保持 Codex Skin 打开，等待网关显示运行中后再打开 Codex。";
+const UPGRADING: &str =
+    "旧版网关仍在运行。请完全退出 Codex 并保持 Codex Skin 打开，等待网关显示运行中后再打开 Codex。";
 
 fn acquire(dir: &Path, name: &str) -> Result<Option<File>> {
     let file = File::options()
@@ -32,9 +33,9 @@ fn acquire(dir: &Path, name: &str) -> Result<Option<File>> {
 // The UI holds its lease until process exit, including crashes. A second
 // lease serializes recovery, binding and teardown across worker generations.
 #[derive(Default)]
-pub(super) struct Client {
-    lease: std::sync::OnceLock<File>,
-    startup_error: String,
+pub(crate) struct Client {
+    // Empty only during a handoff. Publish the lease after route installation.
+    startup: std::sync::OnceLock<Result<File, String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,6 +44,10 @@ struct Control {
     sqlite: bool,
     #[serde(default)]
     animation: bool,
+    #[serde(default)]
+    chat_timeouts: bool,
+    #[serde(default)]
+    overview: bool,
     port: u16,
     nonce: String,
     config: PathBuf,
@@ -50,12 +55,13 @@ struct Control {
 
 impl Control {
     fn compatible(&self) -> bool {
-        self.sqlite && self.animation
+        self.sqlite && self.animation && self.chat_timeouts && self.overview
     }
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) enum Request {
+    Overview,
     Status { search: bool },
     Image(Config, Option<Vec<u8>>),
     Search(search::Settings, Option<Vec<u8>>),
@@ -106,11 +112,58 @@ fn launch(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn connect(dir: &Path) -> Result<TcpStream> {
+async fn authenticate(socket: &mut TcpStream, info: &Control) -> Result<()> {
+    ensure!(
+        info.config == config_path()?,
+        "后台网关使用了不同的 CODEX_HOME"
+    );
+    send(socket, &info.nonce).await?;
+    ensure!(receive::<bool>(socket).await?, "本地网关验证失败");
+    Ok(())
+}
+
+async fn exchange(socket: &mut TcpStream, request: Request) -> Result<Value> {
+    send(socket, &request).await?;
+    receive::<Reply>(socket).await?.map_err(anyhow::Error::msg)
+}
+
+// Older workers understand Status. Never launch, resume or mutate one while
+// waiting for it to release the route, and never hold the UI lease here.
+async fn legacy_status(dir: &Path, search: bool) -> Option<Value> {
+    timeout(Duration::from_secs(1), async {
+        if acquire(dir, OWNER).ok()?.is_some() {
+            return None;
+        }
+        let info: Control = serde_json::from_slice(&fs::read(dir.join(CONTROL)).ok()?).ok()?;
+        if info.compatible()
+            || !info.sqlite
+            || !info.animation
+            || info.config != config_path().ok()?
+        {
+            return None;
+        }
+        let mut socket = TcpStream::connect(("127.0.0.1", info.port)).await.ok()?;
+        authenticate(&mut socket, &info).await.ok()?;
+        let value = exchange(&mut socket, Request::Status { search })
+            .await
+            .ok()?;
+        value["running"].as_bool()?;
+        Some(value)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn connect(dir: &Path, allow_launch: bool) -> Result<TcpStream> {
     let mut started = false;
-    for _ in 0..100 {
+    let attempts = if allow_launch { 100 } else { 1 };
+    for _ in 0..attempts {
         if let Some(lock) = acquire(dir, OWNER)? {
             drop(lock);
+            if !allow_launch {
+                break;
+            }
             if !started {
                 launch(dir)?;
                 started = true;
@@ -120,12 +173,7 @@ async fn connect(dir: &Path) -> Result<TcpStream> {
             && let Ok(mut socket) = TcpStream::connect(("127.0.0.1", info.port)).await
         {
             ensure!(info.compatible(), UPGRADING);
-            ensure!(
-                info.config == config_path()?,
-                "后台网关使用了不同的 CODEX_HOME"
-            );
-            send(&mut socket, &info.nonce).await?;
-            ensure!(receive::<bool>(&mut socket).await?, "本地网关验证失败");
+            authenticate(&mut socket, &info).await?;
             return Ok(socket);
         }
         sleep(Duration::from_millis(60)).await;
@@ -134,14 +182,9 @@ async fn connect(dir: &Path) -> Result<TcpStream> {
 }
 
 async fn call(dir: &Path, request: Request) -> Result<Value> {
-    let mut socket = timeout(Duration::from_secs(8), connect(dir)).await??;
-    timeout(Duration::from_secs(15), async {
-        send(&mut socket, &request).await?;
-        receive::<Reply>(&mut socket)
-            .await?
-            .map_err(anyhow::Error::msg)
-    })
-    .await?
+    let allow_launch = !matches!(request, Request::Overview);
+    let mut socket = timeout(Duration::from_secs(8), connect(dir, allow_launch)).await??;
+    timeout(Duration::from_secs(15), exchange(&mut socket, request)).await?
 }
 
 // A worker can outlive the settings window. On a warm start it has already
@@ -198,49 +241,84 @@ async fn prepare(dir: &Path) -> Result<Option<File>> {
 
 pub fn init(app: &tauri::AppHandle) {
     let state = app.state::<Store>();
-    let mut client = Client::default();
-    let mut pending = false;
-    if !state.isolated {
-        let dir = &state.dir;
-        match tauri::async_runtime::block_on(prepare(dir)) {
-            Ok(Some(file)) => {
-                let _ = client.lease.set(file);
-            }
-            Ok(None) => {
-                client.startup_error = UPGRADING.into();
-                pending = true;
-            }
-            Err(e) => client.startup_error = e.to_string(),
-        }
-        if client.lease.get().is_some() && needed(dir) {
-            // Finish installing the route before the desktop auto-launch.
-            if let Err(e) = tauri::async_runtime::block_on(resume(dir)) {
-                client.startup_error = e.to_string();
-            }
-        }
+    let dir = &state.dir;
+    let client = &state.gateway;
+    if state.isolated {
+        let _ = client.startup.set(Err("隔离模式下无法连接网关".into()));
+        return;
     }
-    app.manage(client);
-    if pending {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let state = app.state::<Store>();
-            let dir = &state.dir;
-            let client = app.state::<Client>();
-            loop {
-                sleep(Duration::from_secs(1)).await;
-                if let Ok(Some(file)) = claim_ui(dir) {
-                    let _ = client.lease.set(file);
-                    if needed(dir) {
-                        let _ = resume(dir).await;
+    match tauri::async_runtime::block_on(prepare(dir)) {
+        Ok(Some(file)) => tauri::async_runtime::block_on(client.activate(dir, file)),
+        Err(e) => {
+            let _ = client.startup.set(Err(e.to_string()));
+        }
+        Ok(None) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app.state::<Store>();
+                loop {
+                    sleep(Duration::from_secs(1)).await;
+                    if let Ok(Some(file)) = claim_ui(&state.dir) {
+                        state.gateway.activate(&state.dir, file).await;
+                        break;
                     }
-                    break;
                 }
-            }
-        });
+            });
+        }
     }
 }
 
 impl Client {
+    async fn activate(&self, dir: &Path, file: File) {
+        if needed(dir) {
+            // Keep the lease even on failure so settings can retry or fix it.
+            let _ = resume(dir).await;
+        }
+        let _ = self.startup.set(Ok(file));
+    }
+
+    // A Skin-managed restart must leave the desktop closed long enough for
+    // the previous worker to observe its exit and restore the original route.
+    pub(crate) async fn wait_for_handoff(&self) -> Result<()> {
+        timeout(Duration::from_secs(15), async {
+            while self.startup.get().is_none() {
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .context("网关仍在交接，请在「网关配置」确认运行中后再启动 Codex")
+    }
+
+    // Reading the overview must never launch a worker or install a route.
+    pub(super) async fn overview(&self, dir: &Path) -> Result<Value> {
+        match self.startup.get() {
+            None => {
+                let mut view = overview::snapshot(dir, None)?;
+                let image = if view["imageEnabled"] == true {
+                    legacy_status(dir, false).await
+                } else {
+                    None
+                };
+                let search = if view["searchEnabled"] == true {
+                    legacy_status(dir, true).await
+                } else {
+                    None
+                };
+                overview::handoff(dir, &mut view, image, search);
+                return Ok(view);
+            }
+            Some(Ok(_)) if dir.join(CONTROL).is_file() => {
+                if let Ok(Ok(value)) =
+                    timeout(Duration::from_secs(3), call(dir, Request::Overview)).await
+                {
+                    return Ok(value);
+                }
+            }
+            _ => {}
+        }
+        overview::snapshot(dir, None)
+    }
+
     pub(super) async fn status(
         &self,
         dir: &Path,
@@ -249,14 +327,34 @@ impl Client {
         enabled: bool,
     ) -> Result<Value> {
         let mut g = Gateway::default();
-        if !isolated && enabled {
-            let error = if self.lease.get().is_none() {
-                self.startup_error.clone()
-            } else {
-                match call(dir, Request::Status { search }).await {
+        if isolated {
+            return status(dir, &g, search);
+        }
+        let Some(startup) = self.startup.get() else {
+            let mut view = status(dir, &g, search)?;
+            view["pendingUpgrade"] = json!(true);
+            view["error"] = json!("");
+            if enabled {
+                if let Some(reply) = legacy_status(dir, search).await {
+                    view["running"] = reply["running"].clone();
+                    for field in ["chatSeen", "imageCount", "lastImage", "count", "last"] {
+                        if let Some(value) = reply.get(field) {
+                            view[field] = value.clone();
+                        }
+                    }
+                } else {
+                    view["statusUnknown"] = json!(true);
+                }
+            }
+            return Ok(view);
+        };
+        if enabled {
+            let error = match startup {
+                Err(e) => e.clone(),
+                Ok(_) => match call(dir, Request::Status { search }).await {
                     Ok(reply) => return Ok(reply),
                     Err(e) => e.to_string(),
-                }
+                },
             };
             g.error = error.clone();
             g.search_error = error;
@@ -265,7 +363,11 @@ impl Client {
     }
 
     pub(super) async fn apply(&self, dir: &Path, request: Request) -> Result<Value> {
-        ensure!(self.lease.get().is_some(), "{}", self.startup_error);
+        match self.startup.get() {
+            None => anyhow::bail!(UPGRADING),
+            Some(Err(e)) => anyhow::bail!("{e}"),
+            Some(Ok(_)) => {}
+        }
         call(dir, request).await
     }
 }
@@ -279,6 +381,9 @@ fn status(dir: &Path, gateway: &Gateway, search: bool) -> Result<Value> {
 }
 
 fn dispatch(dir: &Path, g: &mut Gateway, request: Request) -> Result<Value> {
+    if matches!(request, Request::Overview) {
+        return overview::snapshot(dir, Some(g));
+    }
     if let Request::Status { search } = &request {
         return status(dir, g, *search);
     }
@@ -287,7 +392,7 @@ fn dispatch(dir: &Path, g: &mut Gateway, request: Request) -> Result<Value> {
     let previous = g.services();
     let mut next = previous.clone();
     let search = match request {
-        Request::Status { .. } => unreachable!(),
+        Request::Status { .. } | Request::Overview => unreachable!(),
         Request::Image(cfg, replacement) => {
             let old: Config = storage::service(&tx, IMAGE)?;
             if let Some(bytes) = replacement {
@@ -372,6 +477,8 @@ pub fn worker() -> Result<()> {
             let info = Control {
                 sqlite: true,
                 animation: true,
+                chat_timeouts: true,
+                overview: true,
                 port: listener.local_addr()?.port(),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 config: config_path()?,
@@ -555,14 +662,21 @@ mod lifecycle {
             fs::write(&config, active.replace(&running.route.local, relay))?;
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let info = Control {
-                sqlite: true, animation: true, port: listener.local_addr()?.port(),
-                nonce: "fixture".into(), config: config.clone(),
+                sqlite: true,
+                animation: true,
+                chat_timeouts: true,
+                overview: true,
+                port: listener.local_addr()?.port(),
+                nonce: "fixture".into(),
+                config: config.clone(),
             };
             settings::atomic_write(&dir.join(CONTROL), &serde_json::to_vec(&info)?)?;
             let server = async {
                 loop {
                     let (socket, _) = listener.accept().await.unwrap();
-                    handle(&dir, &mut gateway, &info.nonce, socket).await.unwrap();
+                    handle(&dir, &mut gateway, &info.nonce, socket)
+                        .await
+                        .unwrap();
                 }
             };
             tokio::select! {
@@ -575,6 +689,153 @@ mod lifecycle {
             let restored = fs::read_to_string(&config)?;
             assert!(!restored.contains("codex-skin/"));
             assert_eq!(restored.matches(relay).count(), 2);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn read_only_handoff_waits_for_the_new_route() -> Result<()> {
+        let Some(root) = std::env::var_os("SKIN_WORKER_FIXTURE") else {
+            let temp = tempfile::tempdir()?;
+            let status = Command::new(std::env::current_exe()?)
+                .args(["--exact", "image_gateway::background::lifecycle::read_only_handoff_waits_for_the_new_route"])
+                .env("SKIN_WORKER_FIXTURE", temp.path())
+                .env("CODEX_HOME", temp.path())
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        };
+        let dir = PathBuf::from(root);
+        let config = dir.join("config.toml");
+        assert_eq!(config_path()?, config);
+        storage::initialize(&dir, true)?;
+        fs::write(
+            &config,
+            "openai_base_url = 'http://127.0.0.1:5000/private-relay/v1'\n",
+        )?;
+        tokio::runtime::Runtime::new()?.block_on(async {
+            let owner = acquire(&dir, OWNER)?.unwrap();
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+            let mut control = json!({
+                "sqlite":true, "animation":true, "config":config,
+                "port":listener.local_addr()?.port(), "nonce":"private-nonce"
+            });
+            let mut gateway = Gateway::default();
+            let image = Config {
+                enabled: true,
+                base_url: "https://example.org/private-image/v1".into(),
+                credential: "fixture".into(),
+                ..Default::default()
+            };
+            let blob = vault::seal(&dir, "fixture", &image.scope(), "private-key")?;
+            dispatch(&dir, &mut gateway, Request::Image(image, Some(blob)))?;
+            let before = fs::read(&config)?;
+            let local = gateway.running.as_ref().unwrap().route.local.clone();
+            fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+            let client = Client::default();
+            assert!(claim_ui(&dir)?.is_none());
+            let checks = async {
+                let view = client.overview(&dir).await?;
+                assert_eq!(view["state"], "legacy");
+                assert_eq!(
+                    view["route"]["upstream"],
+                    "http://127.0.0.1:5000/********/v1"
+                );
+                assert_eq!(view["image"]["endpoint"], "https://example.org/********/v1");
+                assert!(!view.to_string().contains("private-"));
+                assert!(!view.to_string().contains(&local));
+                assert!(view["timeouts"].is_null() && view["activity"].is_null());
+                let image = client.status(&dir, false, false, true).await?;
+                assert_eq!(image["running"], true);
+                assert_eq!(image["pendingUpgrade"], true);
+                assert_eq!(image["error"], "");
+                let search = client.status(&dir, true, false, false).await?;
+                assert_eq!(search["pendingUpgrade"], true);
+                assert!(
+                    client
+                        .apply(&dir, Request::Image(Config::default(), None))
+                        .await
+                        .is_err()
+                );
+                assert!(acquire(&dir, UI)?.is_some());
+                assert_eq!(fs::read(&config)?, before);
+                Ok::<_, anyhow::Error>(())
+            };
+            let server = async {
+                for _ in 0..2 {
+                    let (mut socket, _) = listener.accept().await?;
+                    assert_eq!(receive::<String>(&mut socket).await?, "private-nonce");
+                    send(&mut socket, &true).await?;
+                    assert!(matches!(
+                        receive::<Request>(&mut socket).await?,
+                        Request::Status { search: false }
+                    ));
+                    let reply: Reply = Ok(status(&dir, &gateway, false)?);
+                    send(&mut socket, &reply).await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            timeout(Duration::from_secs(4), async {
+                tokio::try_join!(checks, server)
+            })
+            .await??;
+            // Stale journals, unknown protocols and other CODEX_HOMEs cannot
+            // be used as evidence that this configuration is in service.
+            fs::write(&config, "model = 'other'\n")?;
+            let mut view = overview::snapshot(&dir, None)?;
+            overview::handoff(&dir, &mut view, Some(json!({"running": true})), None);
+            assert_eq!(view["state"], "handoff");
+            assert!(view["route"].is_null());
+            fs::write(&config, &before)?;
+            control["config"] = json!(dir.join("other.toml"));
+            fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+            assert_eq!(client.overview(&dir).await?["state"], "handoff");
+            control["config"] = json!(config);
+            control["animation"] = json!(false);
+            fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+            assert_eq!(client.overview(&dir).await?["state"], "handoff");
+            assert_eq!(
+                client.status(&dir, false, false, true).await?["statusUnknown"],
+                true
+            );
+            assert!(
+                timeout(Duration::from_millis(20), client.wait_for_handoff())
+                    .await
+                    .is_err()
+            );
+            gateway.stop(&dir)?;
+            drop(owner);
+            let lease = claim_ui(&dir)?.unwrap();
+            let _owner = acquire(&dir, OWNER)?.unwrap();
+            control["animation"] = json!(true);
+            control["chat_timeouts"] = json!(true);
+            control["overview"] = json!(true);
+            fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+            let mut gateway = load_gateway(&dir);
+            let server = async {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    handle(&dir, &mut gateway, "private-nonce", socket)
+                        .await
+                        .unwrap();
+                }
+            };
+            let check = async {
+                client.activate(&dir, lease).await;
+                client.wait_for_handoff().await?;
+                let view = client.overview(&dir).await?;
+                assert_eq!(view["state"], "active");
+                assert_eq!(view["timeouts"]["first"], 90);
+                let image = client.status(&dir, false, false, true).await?;
+                assert!(image["pendingUpgrade"].is_null());
+                assert_eq!(image["running"], true);
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::select! {
+                result = timeout(Duration::from_secs(5), check) => result??,
+                _ = server => unreachable!(),
+            }
+            gateway.stop(&dir)?;
             Ok(())
         })
     }
@@ -593,6 +854,8 @@ mod lifecycle {
             let info = Control {
                 sqlite: true,
                 animation: true,
+                chat_timeouts: true,
+                overview: true,
                 port: listener.local_addr()?.port(),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 config: config_path()?,
@@ -696,6 +959,16 @@ mod lifecycle {
         send(&mut socket, &Request::Status { search: false }).await?;
         let status = receive::<Reply>(&mut socket).await?.unwrap();
         assert_eq!(status["running"], true);
+        let mut socket = TcpStream::connect(("127.0.0.1", info.port)).await?;
+        send(&mut socket, &info.nonce).await?;
+        assert!(receive::<bool>(&mut socket).await?);
+        send(&mut socket, &Request::Overview).await?;
+        let summary = receive::<Reply>(&mut socket).await?.unwrap();
+        assert_eq!(summary["state"], "active");
+        assert_eq!(summary["activity"]["requests"], 1);
+        assert_eq!(summary["activity"]["last"]["status"], 200);
+        assert_eq!(summary["timeouts"]["first"], 90);
+        assert!(!summary.to_string().contains(route.local_token().unwrap()));
         assert_eq!(fs::read_to_string(&config)?, active);
         fs::remove_file(dir.join("desktop"))?;
         sleep(Duration::from_millis(350)).await;
@@ -743,6 +1016,13 @@ mod storage_tests {
         assert!(acquire(dir, UI)?.is_some());
         control["animation"] = json!(true);
         fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+        assert!(claim_ui(dir)?.is_none());
+        assert!(acquire(dir, UI)?.is_some());
+        control["chat_timeouts"] = json!(true);
+        fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
+        assert!(claim_ui(dir)?.is_none());
+        control["overview"] = json!(true);
+        fs::write(dir.join(CONTROL), serde_json::to_vec(&control)?)?;
         assert!(claim_ui(dir)?.is_some());
         Ok(())
     }
@@ -783,7 +1063,13 @@ mod storage_tests {
         assert!(key_display(dir, &display).is_err());
         let search_display = json!({"service":"search","target":"Tavily"});
         assert_eq!(key_display(dir, &search_display)?, "fixt…arch");
-        assert!(key_display(dir, &json!({"service":"search","target":"Exa","reveal":true})).is_err());
+        assert!(
+            key_display(
+                dir,
+                &json!({"service":"search","target":"Exa","reveal":true})
+            )
+            .is_err()
+        );
         image.base_url = "https://example.net".into();
         assert!(image.saved_service(dir, &db).is_err());
         let mut search = search::Settings::load(dir)?;
