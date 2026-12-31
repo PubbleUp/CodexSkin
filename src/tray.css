@@ -18,12 +18,17 @@ html.popup #root {
   padding: 8px;
   display: flex;
   flex-direction: column;
-  justify-content: space-evenly;
+  justify-content: center;
 }
 .tray-shell button {
   border: 0;
   background: none;
-  padding: 0 12px;
+  padding: 0 10px;
+  height: 36px;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
   justify-content: flex-start;
   width: 100%;
 }
@@ -33,12 +38,16 @@ html.popup #root {
   color: var(--green);
 }
 .tray-shell button svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
   color: var(--muted);
 }
 .tray-shell button:hover svg {
   color: inherit;
 }
-.tray-shell.context button:first-child svg:last-child {
+.tray-shell.context button:first-child svg:last-child,
+.tray-shell .codex-action svg:last-child {
   margin-left: auto;
   width: 14px;
 }
@@ -53,7 +62,7 @@ html.popup #root {
 }
 .quick-brand {
   display: flex;
-  padding: 4px 9px;
+  padding: 4px 10px;
   align-items: center;
   gap: 9px;
   font-size: 15px;
@@ -76,9 +85,13 @@ html.popup #root {
   height: 54px;
   text-align: left;
   justify-content: space-between;
-  margin: 6px 0;
-  padding: 8px 15px;
-  border-radius: 12px;
+  margin: 10px 0 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+}
+.tray-shell .current:focus-visible {
+  outline: 1px solid var(--green);
+  outline-offset: -1px;
 }
 .current div {
   min-width: 0;
@@ -129,63 +142,31 @@ html[data-mode="dark"] .tray-shell .toggle.active {
   filter: brightness(0.9);
 }
 .tray-shell.context {
-  padding: 2px 4px;
-  justify-content: center;
+  padding: 5px;
   border-radius: 12px;
 }
-.tray-shell.context hr {
-  margin: 2px 8px;
+.tray-shell.context button {
+  height: 30px;
+  gap: 8px;
 }
-.tray-shell.quick button[role="switch"]:focus-visible {
+.tray-shell.context hr {
+  margin: 3px 9px;
+}
+.tray-shell.quick hr {
+  margin: 7px 10px;
+}
+.tray-shell button:focus-visible {
   outline-offset: -2px;
 }
-.quick-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 9px;
-  border-top: 1px solid var(--line);
-  margin: 1px 0 0;
-}
-.quick-actions small {
-  margin: 0 auto 0 6px;
-  white-space: nowrap;
-}
-.quick-actions button {
-  width: auto;
-  justify-content: center;
-  border-radius: 10px;
-  height: 34px;
+.tray-shell .codex-action {
+  color: var(--green);
   font-weight: 600;
 }
-.quick-actions .codex-action {
-  color: #fff;
-  background: #19795d;
-  box-shadow: inset 0 1px 0 #ffffff18, 0 1px 2px #103b2b18;
-}
-.quick-actions .codex-action:only-child {
-  width: 100%;
-}
-.quick-actions .codex-action svg {
+.tray-shell .codex-action svg:first-child {
   color: inherit;
-  stroke-width: 2;
-}
-.quick-actions .codex-action:enabled:is(:hover, :focus-visible) {
-  color: white;
-  background: #14674f;
-}
-.quick-actions .codex-action:focus-visible {
-  outline-offset: 2px;
-}
-html[data-mode="dark"] .quick-actions .codex-action {
-  background: #82d6b7;
-  color: #10362b;
-}
-html[data-mode="dark"] .quick-actions .codex-action:enabled:hover {
-  background: #9fe4cb;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .codex-action[aria-busy="true"] svg {
+  .codex-action[aria-busy="true"] svg:first-child {
     animation: tray-spin 1s linear infinite;
   }
   @keyframes tray-spin {

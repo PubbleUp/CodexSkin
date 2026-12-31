@@ -144,6 +144,39 @@ test("background covers padded bubble and actions once, without dimming text or 
   assert.deepEqual(await sample("md"), [255, 0, 0, 255]);
 });
 
+test("first prompt paints one layer during a busy home-to-thread transition", async (t) => {
+  const browser = await chromium.launch(
+    process.platform === "win32" ? { channel: "msedge" } : {},
+  );
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<main class="main-surface"><div role="main"></div></main>');
+  const theme = { areas: { promptBg: "#123456", promptText: "#abcdef" } };
+  await page.evaluate(`${script}(...${JSON.stringify([theme, img, read("base.css"), "", "first"])})`);
+  const frames = await page.evaluate(async () => {
+    const main = document.querySelector("main");
+    const samples = [];
+    for (const state of ["pending", "anchor", "role", "anchor"]) {
+      await new Promise(requestAnimationFrame);
+      // Force the incremental engine to defer the transcript until after this paint.
+      main.innerHTML = '<div data-message-author-role="assistant"></div>'.repeat(120) +
+        `<section ${state === "anchor" ? "data-local-conversation-user-anchor" : ""}>
+          <div ${state === "role" ? 'data-message-author-role="user"' : ""}>
+            <div class="max-w-full rounded-2xl text-start"><span data-user-message-bubble>Hello</span></div>
+          </div>
+        </section>`;
+      await Promise.resolve();
+      const nodes = [...main.querySelectorAll("section,section *")];
+      samples.push(nodes.map(el => getComputedStyle(el).backgroundColor));
+    }
+    return samples;
+  });
+  const clear = "rgba(0, 0, 0, 0)";
+  for (const frame of frames) {
+    assert.deepEqual(frame, [clear, clear, "rgb(18, 52, 86)", clear]);
+  }
+});
+
 test("streaming and expanded replies paint the entire padded surface exactly once", async (t) => {
   const browser = await chromium.launch(
     process.platform === "win32" ? { channel: "msedge" } : {},

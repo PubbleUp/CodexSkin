@@ -1,6 +1,6 @@
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSPanel, NSPopUpMenuWindowLevel, NSWindow,
+    NSBackingStoreType, NSColor, NSPanel, NSPopUpMenuWindowLevel, NSView, NSWindow,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use std::cell::OnceCell;
@@ -67,8 +67,10 @@ pub(super) fn install(app: &tauri::App) -> tauri::Result<()> {
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::Transient,
     );
-    // Keep Tauri's hidden host for IPC. Only the panel displays its webview.
-    host.setContentView(None);
+    // Tao reads the hidden host's content view on resize and scale changes,
+    // including when closing the lid moves windows to an external display.
+    let placeholder = NSView::initWithFrame(NSView::alloc(mtm), content.frame());
+    host.setContentView(Some(&placeholder));
     panel.setContentView(Some(&content));
     PANEL.with(|cell| cell.set(Retained::into_super(panel)).unwrap());
     Ok(())

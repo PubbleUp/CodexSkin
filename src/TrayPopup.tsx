@@ -10,6 +10,7 @@ import {
   Palette,
   ChevronRight,
   RotateCcw,
+  Undo2,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -46,7 +47,6 @@ export function TrayPopup() {
     [pending, busy] = useState(false),
     [target, setTarget] = useState<string | null>(),
     [checkFailed, setCheckFailed] = useState(false),
-    [confirming, setConfirming] = useState<string>(),
     [launching, setLaunching] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const request = useRef<Promise<string | null> | null>(null);
@@ -59,12 +59,10 @@ export function TrayPopup() {
       if (probe !== request.current) return;
       setTarget(id);
       setCheckFailed(false);
-      setConfirming((prev) => (prev === id ? prev : undefined));
     } catch (e) {
       if (probe !== request.current) return;
       setTarget(undefined);
       setCheckFailed(true);
-      setConfirming(undefined);
       error(String(e));
     } finally {
       if (request.current === probe) request.current = null;
@@ -119,7 +117,6 @@ export function TrayPopup() {
     };
     const subscriptions = [
       listen<boolean>("popup-refresh", (e) => {
-        setConfirming(undefined);
         setCheckFailed(false);
         setMenu(e.payload);
         void refresh(true);
@@ -181,12 +178,7 @@ export function TrayPopup() {
       await checkTarget();
       return;
     }
-    if (target && confirming !== target) {
-      setConfirming(target);
-      return;
-    }
     request.current = null;
-    setConfirming(undefined);
     setLaunching(target ? "正在重启 Codex…" : "正在启动 Codex…");
     busy(true);
     error("");
@@ -218,8 +210,12 @@ export function TrayPopup() {
           </button>
           <hr />
           <button onClick={() => act("exit")}>
-            <Power />
+            <Undo2 />
             恢复外观并退出
+          </button>
+          <button onClick={() => act("exit_direct")} title="只退出 Codex Skin，不主动恢复外观">
+            <Power />
+            直接退出
           </button>
         </>
       ) : (
@@ -259,27 +255,19 @@ export function TrayPopup() {
               </span>
             </button>
           ))}
-          <div className="quick-actions">
-            {confirming ? (
-              <>
-                <small>可能中断任务</small>
-                <button onClick={() => setConfirming(undefined)}>取消</button>
-                <button className="codex-action" disabled={pending} onClick={launch}>
-                  确认重启
-                </button>
-              </>
-            ) : (
-              <button
-                className="codex-action"
-                disabled={pending || model?.isolated || (checking && !checkFailed)}
-                aria-busy={!!launching}
-                onClick={launch}
-              >
-                {launching || checking ? <RefreshCw /> : target ? <RotateCcw /> : <Power />}
-                {launching || actionLabel}
-              </button>
-            )}
-          </div>
+          <hr />
+          <button
+            type="button"
+            className="codex-action"
+            disabled={pending || model?.isolated || (checking && !checkFailed)}
+            aria-busy={!!launching}
+            title={target && !launching ? "立即重启 Codex，可能中断正在进行的任务" : undefined}
+            onClick={launch}
+          >
+            {launching || checking ? <RefreshCw /> : target ? <RotateCcw /> : <Power />}
+            {launching || actionLabel}
+            <ArrowUpRight aria-hidden="true" />
+          </button>
           {err && (
             <div className="quick-error" role="alert">
               {err}
