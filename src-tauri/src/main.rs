@@ -635,6 +635,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         #[cfg(windows)]
         "detect_codex" => return Ok(json!(detect_codex().await)),
+        #[cfg(target_os = "macos")]
+        "detect_codex" => return Ok(json!(mac_host::detect_codex())),
         "launch" if !state.isolated => {
             #[cfg(target_os = "macos")]
             {

@@ -1182,7 +1182,7 @@ function App() {
   async function check(apply = false) {
     report(await api(apply ? "apply" : "check"));
   }
-  const autoDetect = page === 6 && !m?.macHost && !connection.executable;
+  const autoDetect = page === 6 && !connection.executable && !launching;
   useEffect(() => {
     if (!autoDetect) {
       setDetectedExecutable("");
@@ -1191,7 +1191,7 @@ function App() {
     let active = true;
     api<string | null>("detect_codex")
       .then((path) => {
-        if (active && path) setDetectedExecutable(path);
+        if (active) setDetectedExecutable(path || "");
       })
       .catch(() => {
         if (active) setDetectedExecutable("");
@@ -2646,12 +2646,14 @@ function App() {
                   />
                 </Row>
               )}
-              <Row title={m.macHost ? "Codex / ChatGPT 路径" : "原生 Codex 路径"}>
+              <Row title={m.macHost ? "Codex / ChatGPT 路径" : "原生 Codex 路径"}
+                desc={detectedExecutable && !connection.executable ? "已自动识别" : undefined}>
                 <input
                   className="wide"
                   placeholder="留空自动识别"
                   value={connection.executable || detectedExecutable}
                   title={connection.executable || detectedExecutable}
+                  onFocus={(e) => { if (!connection.executable) e.target.select(); }}
                   onChange={(e) =>
                     fields({ ...connection, executable: e.target.value })
                   }
