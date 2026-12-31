@@ -717,7 +717,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             return Ok(Value::Null);
         }
         "smoke_exit" if state.isolated && std::env::var_os("CODEX_SKIN_SMOKE").is_some() => {
-            tray_action(app, "exit");
+            tray_action(app, if v["direct"] == true { "exit_direct" } else { "exit" });
             return Ok(Value::Null);
         }
         _ => bail!("不可用的操作"),
@@ -780,6 +780,8 @@ fn tray_action(app: &AppHandle, action: &str) {
     match action {
         "open" => show(app),
         "exit" => quit(app),
+        // Leave Codex and its current appearance alone. Skip the restore pass.
+        "exit_direct" => app.exit(0),
         _ => {}
     }
 }

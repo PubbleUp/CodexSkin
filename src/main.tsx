@@ -1431,7 +1431,7 @@ function App() {
           themes: saved.themes.length,
           prefs: saved.prefs,
         });
-        await api("smoke_exit");
+        await api("smoke_exit", { direct: previous });
       }
     });
     return () => {
@@ -2820,7 +2820,7 @@ function App() {
             }} />
             <Row
               title="关闭窗口后常驻"
-              desc={`关闭窗口后皮肤仍生效。要关闭皮肤，请在${m.macHost ? "菜单栏" : "系统托盘"}的 Codex Skin 中选择「恢复外观并退出」。已启用的网关会继续运行，直到 Codex 完全退出。`}
+              desc={`关闭窗口后皮肤仍生效。要关闭皮肤，请在${m.macHost ? "菜单栏" : "系统托盘"}的 Codex Skin 中选择「恢复外观并退出」。「直接退出」只关闭 Codex Skin，不主动恢复外观。已启用的网关会继续运行，直到 Codex 完全退出。`}
             >
               <span className="resident-status">始终开启</span>
             </Row>
