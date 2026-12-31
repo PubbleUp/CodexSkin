@@ -63,6 +63,8 @@ import {
   Power,
   CloudDownload,
   PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   UserRound,
   Mail,
   AtSign,
@@ -88,6 +90,30 @@ function WindowSizeSettings({ saved = defaultWindowSize, save }: {
   const [draft, edit] = use<WindowSize | null>(null);
   const [busy, setBusy] = use(false);
   const [error, setError] = use("");
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const node = form.current;
+    if (!node) return;
+    const wheel = (event: WheelEvent) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || input !== document.activeElement ||
+          input.disabled || event.ctrlKey || event.metaKey || !event.deltaY) return;
+      const field = windowSizeFields.find(([key]) => key === input.name);
+      if (!field) return;
+      event.preventDefault();
+      const [key, , min] = field;
+      const step = event.deltaY < 0 ? 1 : -1;
+      edit(previous => {
+        const current = previous ?? saved;
+        const value = Math.min(16384, Math.max(min, Math.round(current[key]) + step));
+        return { ...current, [key]: value };
+      });
+      setError("");
+    };
+    // Prevent native number stepping and page scrolling only for the focused field.
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => node.removeEventListener("wheel", wheel);
+  }, [saved]);
   const size = draft ?? saved;
   const invalid = windowSizeFields.find(([key, , min]) =>
     !Number.isInteger(size[key]) || size[key] < min || size[key] > 16384);
@@ -97,7 +123,7 @@ function WindowSizeSettings({ saved = defaultWindowSize, save }: {
   const changed = windowSizeFields.some(([key]) => size[key] !== saved[key]);
   const isDefault = windowSizeFields.every(([key]) => size[key] === defaultWindowSize[key]);
   return (
-    <form className="row window-size" aria-label="主窗口尺寸" noValidate
+    <form ref={form} className="row window-size" aria-label="主窗口尺寸" noValidate
       onSubmit={async (event) => {
         event.preventDefault();
         if (!changed || busy || warning) return;
@@ -132,7 +158,7 @@ function WindowSizeSettings({ saved = defaultWindowSize, save }: {
             {fields.map(([key, name, min], index) => (
               <React.Fragment key={key}>
                 {index > 0 && <span aria-hidden="true">×</span>}
-                <input aria-label={`${name}（px）`} type="number" min={min} max={16384} step={1}
+                <input name={key} aria-label={`${name}（px）`} type="number" min={min} max={16384} step={1}
                   disabled={busy} value={size[key] || ""} onChange={(e) => {
                     edit({ ...size, [key]: Number(e.target.value) });
                     setError("");
@@ -1017,18 +1043,6 @@ function ActionMenu({
 }
 
 function App() {
-  useLayoutEffect(() => {
-    // Use the full viewport width even when WebKit reserves a scrollbar gutter.
-    const syncSidebar = () => {
-      document.documentElement.classList.toggle("compact-nav", window.innerWidth < 1080);
-    };
-    syncSidebar();
-    window.addEventListener("resize", syncSidebar);
-    return () => {
-      window.removeEventListener("resize", syncSidebar);
-      document.documentElement.classList.remove("compact-nav");
-    };
-  }, []);
   const searchInput = useRef<HTMLInputElement>(null);
   const [sorting, setSorting] = use(false);
   const [m, model] = use<Model>(),
@@ -1050,6 +1064,34 @@ function App() {
     [launching, setLaunching] = use(false),
     [tab, section] = use(0),
     [sample, pick] = use<Dict>({});
+  const autoSidebar = m?.prefs.sidebar_auto !== false;
+  const manuallyCollapsed = !!m?.prefs.sidebar_collapsed;
+  const [narrow, setNarrow] = use(() => window.innerWidth < 1080);
+  const compact = manuallyCollapsed || (autoSidebar && narrow);
+  useLayoutEffect(() => {
+    if (!autoSidebar || manuallyCollapsed) return;
+    // Expanding in a narrow window must survive until the next breakpoint crossing.
+    let below = window.innerWidth < 1080;
+    const resize = () => {
+      const next = window.innerWidth < 1080;
+      if (below === next) return;
+      below = next;
+      setNarrow(next);
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [autoSidebar, manuallyCollapsed]);
+  async function toggleSidebar() {
+    if (compact) setNarrow(false);
+    if (!autoSidebar || manuallyCollapsed || !compact) {
+      await api("prefs", { sidebar_collapsed: !compact });
+    }
+  }
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("compact-nav", compact);
+    return () => document.documentElement.classList.remove("compact-nav");
+  }, [compact]);
+  const sidebarLabel = compact ? "展开侧边栏" : "收起侧边栏";
   const platformLabel = "PubbleUp / CodexSkin";
   const [available, setAvailable] = use<string>(),
     [updateStage, setUpdateStage] = use("idle"),
@@ -1837,6 +1879,16 @@ function App() {
         <div className="brand">
           <img src="/logo.svg" alt="Codex Skin" />
           <span aria-hidden="true">Codex Skin</span>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            aria-expanded={!compact}
+            title={compact ? undefined : sidebarLabel}
+            aria-label={sidebarLabel}
+            onClick={toggleSidebar}
+          >
+            {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </button>
         </div>
         {pages.map((label, i) => {
           const Icon = icons[i];
@@ -2736,11 +2788,6 @@ function App() {
                 <option value="dark">深色</option>
               </select>
             </Row>
-            <WindowSizeSettings saved={p.window_size} save={async (window_size) => {
-              await api("prefs", { window_size });
-              await reload();
-              toast("主窗口尺寸已保存");
-            }} />
             <Row title="开机自启动">
               <Toggle
                 on={m.auto}
@@ -2756,6 +2803,21 @@ function App() {
             >
               <Toggle on={p.silent} set={(silent) => settings({ silent })} />
             </Row>
+            <Row title="自动展开和收起侧边栏"
+              desc={autoSidebar && manuallyCollapsed
+                ? "已手动收起，展开侧边栏后恢复自动调整。"
+                : "窗口宽度不足 1080 px 时收起，达到 1080 px 时展开。手动收起后暂停自动调整。"}>
+              <Toggle label="自动展开和收起侧边栏" on={autoSidebar}
+                set={(sidebar_auto) => {
+                  if (sidebar_auto) setNarrow(window.innerWidth < 1080);
+                  return api("prefs", { sidebar_auto, sidebar_collapsed: !sidebar_auto && compact });
+                }} />
+            </Row>
+            <WindowSizeSettings saved={p.window_size} save={async (window_size) => {
+              await api("prefs", { window_size });
+              await reload();
+              toast("主窗口尺寸已保存");
+            }} />
             <Row
               title="关闭窗口后常驻"
               desc={`关闭窗口后皮肤仍生效。要关闭皮肤，请在${m.macHost ? "菜单栏" : "系统托盘"}的 Codex Skin 中选择「恢复外观并退出」。已启用的网关会继续运行，直到 Codex 完全退出。`}

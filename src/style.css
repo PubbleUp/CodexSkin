@@ -196,16 +196,38 @@ nav {
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 18px;
+  gap: 6px;
+  font-size: 16px;
   font-weight: 650;
   letter-spacing: -0.5px;
-  padding-left: 10px;
+  padding-left: 4px;
   margin-bottom: 20px;
   white-space: nowrap;
 }
 .brand img {
-  width: 29px;
+  width: 26px;
+  height: 26px;
+}
+.brand span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+nav .sidebar-toggle {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+.compact-nav .brand img {
+  display: none;
+}
+.compact-nav .sidebar-toggle {
+  margin: 0;
+  flex-basis: 100%;
 }
 nav button {
   justify-content: flex-start;
