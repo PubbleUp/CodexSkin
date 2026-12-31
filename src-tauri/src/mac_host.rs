@@ -219,6 +219,17 @@ fn app_bundle(exe: &Path) -> Option<&Path> {
     (macos.ends_with("Contents/MacOS") && bundle.extension()? == "app").then_some(bundle)
 }
 
+// Show the same target as automatic connection, without pinning it in preferences.
+pub(crate) fn detect_codex() -> Option<PathBuf> {
+    let applications = Path::new("/Applications");
+    let exe = match running().ok()? {
+        Some(app) => resolve(&app.executableURL()?.path()?.to_string(), applications),
+        None => resolve("", applications),
+    }
+    .ok()?;
+    Some(app_bundle(&exe).unwrap_or(&exe).to_owned())
+}
+
 async fn launch(exe: &Path, port: u16, http: &reqwest::Client) -> anyhow::Result<()> {
     available(port)?;
     ensure!(running()?.is_none(), "Codex 已重新启动，正在检查连接");
@@ -501,6 +512,11 @@ mod tests {
     #[ignore = "read-only probe requiring a running macOS Codex desktop app"]
     fn detects_live_host() -> anyhow::Result<()> {
         let instance = inspect(&Prefs::default())?.context("No Codex desktop instance")?;
+        let detected = detect_codex().context("No detected application path")?;
+        assert_eq!(
+            resolve(detected.to_str().unwrap(), Path::new("/Applications"))?,
+            instance.exe
+        );
         println!(
             "Detected {} port {:?}",
             instance.exe.display(),

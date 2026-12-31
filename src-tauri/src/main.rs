@@ -61,7 +61,6 @@ mod windows_host;
 mod image_gateway;
 #[cfg(target_os = "macos")]
 mod mac_host;
-mod profile_sync;
 mod packages;
 use anyhow::{Context, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -82,6 +81,8 @@ use tauri_plugin_autostart::ManagerExt;
 #[serde(default)]
 struct Prefs {
     window_size: window_size::WindowSize,
+    sidebar_auto: bool,
+    sidebar_collapsed: bool,
     profile: LocalProfile,
     enabled: bool,
     session_delete: bool,
@@ -106,7 +107,6 @@ struct Prefs {
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct LocalProfile {
-    sync_plus: bool,
     enabled: bool,
     name: String,
     username: String,
@@ -117,6 +117,8 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             window_size: Default::default(),
+            sidebar_auto: true,
+            sidebar_collapsed: false,
             enabled: false,
             session_delete: false,
             session_log: false,
@@ -470,7 +472,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         "prefs" => {
             let mut patch = serde_json::to_value(&pref)?;
-            for (key, value) in v.as_object().context("设置应为对象")? {
+            let changes = v.as_object().context("设置应为对象")?;
+            for (key, value) in changes {
                 patch[key] = value.clone()
             }
             let p: Prefs = serde_json::from_value(patch)?;
@@ -503,6 +506,10 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             }
             *state.prefs.lock().unwrap() = p.clone();
             let _ = app.emit("prefs-changed", &p);
+            // Local navigation changes don't require a new desktop skin revision.
+            if changes.keys().all(|k| matches!(k.as_str(), "sidebar_auto" | "sidebar_collapsed")) {
+                return Ok(json!(true));
+            }
             json!(true)
         }
         "load" => return Ok(serde_json::to_value(load()?.config)?),
@@ -635,6 +642,8 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
         }
         #[cfg(windows)]
         "detect_codex" => return Ok(json!(detect_codex().await)),
+        #[cfg(target_os = "macos")]
+        "detect_codex" => return Ok(json!(mac_host::detect_codex())),
         "launch" if !state.isolated => {
             #[cfg(target_os = "macos")]
             {
@@ -662,8 +671,9 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
                 title == format!("Codex Skin · {} × {} px", inner.width, inner.height),
                 "标题栏 {title} 与窗口尺寸 {inner:?} 不一致"
             );
+            let compact = pref.sidebar_collapsed || (pref.sidebar_auto && width < 1080);
             ensure!(
-                (nav_width == 68) == (width < 1080) && v["navLabelVisible"] == (width >= 1080),
+                (nav_width == 68) == compact && v["navLabelVisible"] == !compact,
                 "窗口宽 {width} px 时侧栏状态不符，侧栏宽 {nav_width} px"
             );
             let launched_silently = std::env::args().any(|a| a == "--background") && pref.silent;
@@ -707,7 +717,7 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
             return Ok(Value::Null);
         }
         "smoke_exit" if state.isolated && std::env::var_os("CODEX_SKIN_SMOKE").is_some() => {
-            tray_action(app, "exit");
+            tray_action(app, if v["direct"] == true { "exit_direct" } else { "exit" });
             return Ok(Value::Null);
         }
         _ => bail!("不可用的操作"),
@@ -770,6 +780,8 @@ fn tray_action(app: &AppHandle, action: &str) {
     match action {
         "open" => show(app),
         "exit" => quit(app),
+        // Leave Codex and its current appearance alone. Skip the restore pass.
+        "exit_direct" => app.exit(0),
         _ => {}
     }
 }

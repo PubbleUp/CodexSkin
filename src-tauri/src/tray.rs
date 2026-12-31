@@ -100,7 +100,7 @@ impl Anchor {
 }
 
 fn popup_size(menu: bool) -> (f64, f64) {
-    if menu { (170., 76.) } else { (278., 292.) }
+    if menu { (170., 110.) } else { (278., 292.) }
 }
 
 #[derive(Default)]
@@ -366,11 +366,11 @@ mod tests {
             visible: rect(-1920., 100., 1920., 1056.),
         };
         assert_eq!(anchor.popup_frame(false), rect(-577., 860., 278., 292.));
-        assert_eq!(anchor.popup_frame(true), rect(-523., 1076., 170., 76.));
+        assert_eq!(anchor.popup_frame(true), rect(-523., 1042., 170., 110.));
         // Right edge of the left-hand display borders the primary display.
         anchor.icon.origin.x = -24.;
         assert_eq!(anchor.popup_frame(false), rect(-286., 860., 278., 292.));
-        assert_eq!(anchor.popup_frame(true), rect(-178., 1076., 170., 76.));
+        assert_eq!(anchor.popup_frame(true), rect(-178., 1042., 170., 110.));
     }
 }
 
@@ -408,6 +408,33 @@ pub async fn verify(app: &AppHandle, dir: &Path) -> anyhow::Result<()> {
     let pos = app.cursor_position()?;
     #[cfg(target_os = "macos")]
     {
+        let tray = app
+            .get_webview_window("tray")
+            .context("托盘宿主窗口未创建")?;
+        on_panel_thread(app, move |panel| -> anyhow::Result<()> {
+            // SAFETY: The isolated tray lives throughout this main-thread check.
+            let host = unsafe { &*tray.ns_window()?.cast::<NSWindow>() };
+            let view = host.contentView().context("托盘宿主窗口缺少内容视图")?;
+            let content = panel.contentView().context("托盘面板缺少内容视图")?;
+            // Exercise resize and cross-display callbacks without reconfiguring the desktop.
+            let original = host.frame();
+            let size = view.frame().size;
+            host.setContentSize(NSSize::new(size.width + 1., size.height));
+            host.setContentSize(size);
+            for screen in NSScreen::screens(MainThreadMarker::new().unwrap()).iter() {
+                host.setFrameOrigin(screen.visibleFrame().origin);
+            }
+            host.setFrameOrigin(original.origin);
+            ensure!(
+                !host.isVisible()
+                    && view != content
+                    && host.contentView().as_ref() == Some(&view)
+                    && panel.contentView().as_ref() == Some(&content),
+                "调整托盘宿主窗口后视图归属异常"
+            );
+            Ok(())
+        })
+        .await??;
         verify_popups(app, dir, pos, true, false).await?;
         // Move only the isolated test window, leaving the menu on the original display.
         let window = main.clone();

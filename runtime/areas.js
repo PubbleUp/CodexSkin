@@ -16,12 +16,17 @@
   const agentMessage='[data-content-type="agentMessage"]';
   const replyBody='[data-markdown-text-style="assistant-message"]';
   const userRole = '[data-message-author-role="user"]';
-  const userContents = userBody + ',' + userBubble;
+  // The first turn can mount before its anchor, while the transcript index
+  // is still queued. Resolve the painted layer in CSS on that same frame.
+  const userText = '[data-markdown-text-style="user-message"]';
+  const userContents = [userBody, userText, userBubble].join(',');
   const promptSurface = [
-    `${userAnchor} ${userBubble}`,
-    `${userBody}:not(${userBubble} *):not(${structural(userBody,userBubble,userBubble,3)})`,
-    `${userRole}:not(${structural(userRole,userContents,userContents,3)}):not(${userBody} *,${userBubble} *)`,
-    `${userAnchor}:not(${structural(userAnchor,userContents+','+userRole,undefined,3)})`,
+    `:is(${userAnchor},${userRole},${userBody}) ${userBubble}`,
+    `${userBubble}:has(${userBody},${userText})`,
+    `${userBody}:not(${userBubble} *):not(:has(${userBubble}))`,
+    `${userText}:not(${userBody} *,${userBubble} *):not(:has(${userBody},${userBubble}))`,
+    `${userRole}:not(:has(${userContents})):not(${userBody} *,${userBubble} *,${userText} *)`,
+    `${userAnchor}:not(:has(${userContents},${userRole}))`,
   ].join(", ");
   // The annotation owns the padding and rounded border while streaming or expanding a step.
   // On finalization it moves inside the final card, which then owns the only painted layer.
@@ -216,7 +221,7 @@ ${item}:hover:not(:disabled,[aria-disabled="true"]) {background:${hover} !import
       if (bg) {
         rules.push(base + '{background:' + bg + ' !important;transition:background-color 0s !important}');
         if (area === "reply" || area === "progress" || area === "prompt") {
-          const inner=area!=='prompt'?`${stepBubble},${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},[data-message-author-role="user"],[data-markdown-text-style="user-message"]`;
+          const inner=area!=='prompt'?`${stepBubble},${replyBody},${assistantRole},${agentMessage},[class*="MarkdownRoot"]`:`${userBody},${userRole},${userText}`;
           rules.push(`${base} :is(${inner}):not(pre,code,pre *,code *,[data-code-block] *){background:transparent!important}`);
         }
         if (area === "nav") rules.push(base + '::after{background:none !important}');
