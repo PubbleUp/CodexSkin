@@ -3650,17 +3650,6 @@ function ProfileEditor({
           </label>
         ))}
       </div>
-      <div className="profile-sync">
-        <div>
-          <strong>同步到虚拟账号</strong>
-          <small>将资料和头像写入本机的虚拟账号配置。关闭同步或退出时恢复原资料。</small>
-        </div>
-        <Toggle
-          label="同步到虚拟账号"
-          on={!!draft.sync_plus}
-          set={(sync_plus) => change({ sync_plus })}
-        />
-      </div>
       <div className="ext-footer">
         <div role="status" aria-live="polite">
           <small>
@@ -3684,7 +3673,6 @@ function ProfileEditor({
                     ? "等待账号入口显示"
                     : "等待 Codex 连接"}
           </small>
-          {status.profileSync && <small>{status.profileSync}</small>}
         </div>
         <button
           type="button"
@@ -3692,7 +3680,6 @@ function ProfileEditor({
           onClick={() =>
             change({
               enabled: false,
-              sync_plus: false,
               name: "",
               username: "",
               email: "",

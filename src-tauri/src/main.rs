@@ -61,7 +61,6 @@ mod windows_host;
 mod image_gateway;
 #[cfg(target_os = "macos")]
 mod mac_host;
-mod profile_sync;
 mod packages;
 use anyhow::{Context, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -106,7 +105,6 @@ struct Prefs {
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct LocalProfile {
-    sync_plus: bool,
     enabled: bool,
     name: String,
     username: String,

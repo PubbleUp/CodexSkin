@@ -1714,7 +1714,6 @@ html[data-mode="dark"] .extensions-grid {
 .ext-heading,
 .ext-footer,
 .profile-identity,
-.profile-sync,
 .ext-width,
 .ext-width > div,
 .ext-note {
@@ -1871,8 +1870,7 @@ html[data-mode="dark"] .extensions-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
 }
-.extension-card label,
-.profile-sync strong {
+.extension-card label {
   font-size: 13px;
   font-weight: 500;
 }
@@ -2072,16 +2070,8 @@ html[data-mode="dark"] .extensions-grid {
 .profile-fields {
   margin: 12px 0;
 }
-.profile-sync,
 .ext-width {
   justify-content: space-between;
-}
-.profile-sync {
-  margin-bottom: 16px;
-  gap: 16px;
-}
-.profile-sync small {
-  margin-top: 3px;
 }
 .extension-profile [role="status"] {
   flex: 1 1 110px;

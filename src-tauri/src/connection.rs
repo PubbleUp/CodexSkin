@@ -111,9 +111,6 @@ impl Monitor {
             state.revision.load(Ordering::Relaxed)
         );
         let profile = &pref.profile;
-        let sync_status = profile_sync::update(app, state, profile, quit)
-            .map(str::to_owned)
-            .unwrap_or_else(|e| format!("资料同步未完成：{e}"));
         let mut profile_windows = 0;
         let mut delete_windows = 0;
         let show_profile = profile.enabled
@@ -174,7 +171,7 @@ impl Monitor {
             let restart_pid = self.host.restart_pid;
             #[cfg(not(target_os = "macos"))]
             let restart_pid = None::<i32>;
-            return json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":0,"total":0,"applied":0,"error":error,"restartPid":restart_pid});
+            return json!({"dark":dark,"current":id,"profileWindows":profile_windows,"deleteWindows":0,"total":0,"applied":0,"error":error,"restartPid":restart_pid});
         };
         for page in targets.iter().filter(|v| eligible(v)) {
             let Some(key) = page["id"].as_str().filter(|v| {
@@ -301,6 +298,6 @@ impl Monitor {
             self.touched = false;
             self.seen.clear()
         }
-        json!({"dark":dark,"current":id,"profileSync":sync_status,"profileWindows":profile_windows,"deleteWindows":delete_windows,"total":total,"applied":applied,"error":error,"connectedPort":port})
+        json!({"dark":dark,"current":id,"profileWindows":profile_windows,"deleteWindows":delete_windows,"total":total,"applied":applied,"error":error,"connectedPort":port})
     }
 }

@@ -169,7 +169,7 @@ mod tests {
             market.join("installed.json"),
             r#"{"schemaVersion":1,"themes":{"forest":"v1"}}"#,
         )?;
-        let original = r#"{"profile":{"name":"阿明"},"session_delete":true,"port":7889}"#;
+        let original = r#"{"profile":{"name":"阿明","sync_plus":true},"session_delete":true,"port":7889}"#;
         fs::write(dir.join("settings.json"), original)?;
         fs::write(dir.join("search-service.json"), "{")?;
         assert!(initialize(dir, true).is_err());
@@ -181,6 +181,7 @@ mod tests {
         initialize(dir, true)?;
         let mut p = prefs(dir)?;
         assert_eq!(p.profile.name, "阿明");
+        assert!(serde_json::to_value(&p.profile)?.get("sync_plus").is_none());
         assert!(p.session_delete);
         assert_eq!(p.port, 7889);
         assert_eq!(installs(dir)?["forest"], "v1");
