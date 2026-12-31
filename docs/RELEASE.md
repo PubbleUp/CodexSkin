@@ -79,7 +79,7 @@ git ls-remote origin refs/heads/main 'refs/tags/v2.4.0^{}'
 
 通过 `ego-browser` 打开 [GitHub Releases](https://github.com/PubbleUp/CodexSkin/releases)。已有本版草案时直接编辑，否则起草发行版并选择已有标签 `v2.4.0`。标题填写 **🚀 Codex Skin v2.4.0**。
 
-对照上一个正式发行版与本次标签之间的实际变更，用一句话说明用户能做什么。按需保留下面的栏目，将示例文字替换为具体内容，删去空栏目。「安装包」列用附件的完整文件名作为链接文字。正文以更新提示收尾，省略「相关链接」一节。
+对照上一个正式发行版与本次标签之间的实际变更，用一句话说明用户能做什么。按需保留下面的栏目，将示例文字替换为具体内容，删去空栏目。「安装包」列用附件的完整文件名作为链接文字。正文以「下载安装」表格收尾，省略面向已有用户的应用内更新提示和「相关链接」一节。
 
 ```markdown
 用一句话概述本版最重要的变化。
@@ -112,8 +112,6 @@ git ls-remote origin refs/heads/main 'refs/tags/v2.4.0^{}'
 | Windows | x64 | [CodexSkin-2.4.0-windows-x64-setup.exe](https://github.com/PubbleUp/CodexSkin/releases/download/v2.4.0/CodexSkin-2.4.0-windows-x64-setup.exe) |
 | macOS | Apple Silicon（M 系列） | [CodexSkin-2.4.0-macos-arm64.dmg](https://github.com/PubbleUp/CodexSkin/releases/download/v2.4.0/CodexSkin-2.4.0-macos-arm64.dmg) |
 | macOS | Intel 芯片 | [CodexSkin-2.4.0-macos-x64.dmg](https://github.com/PubbleUp/CodexSkin/releases/download/v2.4.0/CodexSkin-2.4.0-macos-x64.dmg) |
-
-已有用户可通过「关于与更新」检查并安装新版本。
 ```
 
 上传完成后选择「最新发行版」（Latest），点击「保存草案」。重新打开草案，核对标题、标签、正文、三个下载链接及 7 个附件，分享保存后的草案链接供审阅。**收到用户发布确认后**，点击「发布发行版」（Publish release）。
