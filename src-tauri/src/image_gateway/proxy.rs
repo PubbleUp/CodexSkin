@@ -14,8 +14,12 @@ type Target = Arc<Mutex<Services>>;
 
 #[derive(Default)]
 pub(super) struct Activity {
+    pub telemetry: Option<std::sync::mpsc::SyncSender<analytics::Sample>>,
+    pub standby: Option<standby::Router>,
     pub chat: bool,
     pub requests: u64,
+    pub in_flight: u64,
+    pub failures: u64,
     pub last_chat: Option<Value>,
     pub policy: chat::Policy,
     pub searches: u64,
@@ -169,17 +173,18 @@ fn check_animation(bytes: &[u8], format: image::ImageFormat) -> Result<()> {
     let mut options = gif::DecodeOptions::new();
     options.skip_frame_decoding(true);
     let mut decoder = options.read_info(bytes).context("GIF 格式无效")?;
-    ensure!(decoder.next_frame_info().context("GIF 格式无效")?.is_some(), "GIF 中没有图像帧");
-    ensure!(decoder.next_frame_info().context("GIF 格式无效")?.is_some(), "图片服务只返回了单帧 GIF");
+    ensure!(
+        decoder.next_frame_info().context("GIF 格式无效")?.is_some(),
+        "GIF 中没有图像帧"
+    );
+    ensure!(
+        decoder.next_frame_info().context("GIF 格式无效")?.is_some(),
+        "图片服务只返回了单帧 GIF"
+    );
     Ok(())
 }
 
-async fn images(
-    http: &Client,
-    s: &Service,
-    path: &str,
-    mut payload: Value,
-) -> Result<ImageResult> {
+async fn images(http: &Client, s: &Service, path: &str, mut payload: Value) -> Result<ImageResult> {
     let cfg = &s.config;
     ensure!(payload["prompt"].is_string(), "缺少生图提示词");
     payload["model"] = json!(cfg.model);
@@ -344,7 +349,18 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
                 if path.trim_end_matches('/') == "responses" {
                     monitor.lock().unwrap().chat = true;
                 }
-                let upstream = upstream(original.as_deref(), services.flags().0);
+                let primary = upstream(original.as_deref(), services.flags().0);
+                let router = monitor.lock().unwrap().standby.clone();
+                let mut alternate = None;
+                if path.trim_end_matches('/') == "responses" && req.method() == Method::POST
+                    && !req.headers().contains_key(header::UPGRADE)
+                    && let Some(router) = router {
+                    match router.prepare(&mut req,primary).await {
+                        Ok(url) => alternate=url,
+                        Err(_) => return (StatusCode::BAD_GATEWAY, Json(json!({"error":{"message":"备用线路配置不可用，请检查使用分析中的线路设置"}}))).into_response(),
+                    }
+                }
+                let upstream = alternate.as_deref().unwrap_or(primary);
                 if path.trim_end_matches('/') == "responses"
                     && req.method() == Method::POST
                     && let Some(search) = services.search
@@ -374,7 +390,12 @@ pub(super) fn router(route: &Route, http: Client, target: Target, monitor: Monit
     })
 }
 
-async fn generate(http: &Client, service: &Service, path: &str, req: Request) -> Result<ImageResult> {
+async fn generate(
+    http: &Client,
+    service: &Service,
+    path: &str,
+    req: Request,
+) -> Result<ImageResult> {
     let bytes = to_bytes(req.into_body(), LIMIT)
         .await
         .context("生图请求过大")?;

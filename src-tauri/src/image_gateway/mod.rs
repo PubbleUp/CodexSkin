@@ -3,6 +3,8 @@ pub(crate) use background::Client;
 use background::Request;
 pub use background::{init, worker};
 mod chat;
+pub(crate) mod analytics;
+mod standby;
 mod overview;
 mod proxy;
 mod responses;
@@ -226,7 +228,12 @@ impl Gateway {
         let (route, listener) = Route::bind_services(dir, &path, api, images, search)?;
         let target = Arc::new(Mutex::new(next));
         let monitor = proxy::Monitor::default();
-        monitor.lock().unwrap().policy = chat::Policy::logged(dir);
+        {
+            let mut state = monitor.lock().unwrap();
+            state.policy = chat::Policy::logged(dir);
+            state.telemetry = Some(analytics::writer(dir));
+            state.standby = Some(standby::Router::new(dir));
+        }
         let router = proxy::router(&route, http, target.clone(), monitor.clone());
         let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,

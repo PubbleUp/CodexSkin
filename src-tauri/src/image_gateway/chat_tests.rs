@@ -87,7 +87,7 @@ async fn missing_headers_return_504_and_real_failures_pass_through() -> Result<(
         }),
     ))
     .await?;
-    let req = gateway(&relay, monitor).await?;
+    let req = gateway(&relay, monitor.clone()).await?;
     let first = req.try_clone().unwrap().send().await?;
     assert_eq!(first.status(), StatusCode::GATEWAY_TIMEOUT);
     assert!(first.text().await?.contains("响应头超时"));
@@ -99,8 +99,13 @@ async fn missing_headers_return_504_and_real_failures_pass_through() -> Result<(
     for reason in ["headers_timeout", "http_error"] {
         let line = logs.try_recv()?;
         assert!(!line.contains("private") && !line.contains("127.0.0.1"));
-        assert_eq!(serde_json::from_str::<Value>(&line)?["reason"], reason);
+        let value = serde_json::from_str::<Value>(&line)?;
+        assert_eq!(value["reason"], reason);
+        assert!(value["first_ms"].is_null() && value["last_ms"].is_null());
     }
+    let stats = monitor.lock().unwrap();
+    assert_eq!(stats.in_flight, 0);
+    assert_eq!(stats.failures, 2);
     Ok(())
 }
 
@@ -230,5 +235,48 @@ async fn diagnostics_rotate_without_saving_request_or_response_content() -> Resu
     );
     assert_eq!(serde_json::from_str::<Value>(&line)?["reason"], "completed");
     assert!(!line.contains("private") && !line.contains("127.0.0.1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn metering_preserves_stream_and_json_and_never_persists_text() -> Result<()> {
+    for stream in [true, false] {
+        let (monitor, _logs) = monitor();
+        let (tx, rx) = mpsc::sync_channel(4);
+        monitor.lock().unwrap().telemetry = Some(tx);
+        let raw = r#"{"model":"meter-test","output":"private response","usage":{"input_tokens":17,"output_tokens":8,"input_tokens_details":{"cached_tokens":3}}}"#;
+        let body = if stream {
+            format!("data: {{\"type\":\"response.completed\",\"response\":{raw}}}\n\n")
+        } else {
+            raw.into()
+        };
+        let expected = body.clone();
+        let relay = serve(Router::new().route(
+            "/responses",
+            post(move || {
+                let body = body.clone();
+                async move {
+                    (
+                        [(
+                            header::CONTENT_TYPE,
+                            if stream {
+                                "text/event-stream"
+                            } else {
+                                "application/json"
+                            },
+                        )],
+                        body,
+                    )
+                }
+            }),
+        ))
+        .await?;
+        let output = gateway(&relay, monitor).await?.send().await?.text().await?;
+        assert_eq!(output, expected);
+        let sample = json!(rx.try_recv()?);
+        assert_eq!(sample["usage"]["cached"], 3);
+        assert_eq!(sample["model"], "meter-test");
+        assert!(!sample.to_string().contains("private"));
+    }
     Ok(())
 }

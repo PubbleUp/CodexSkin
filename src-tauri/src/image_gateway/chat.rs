@@ -91,6 +91,7 @@ struct Trace {
     first: Option<Instant>,
     last: Option<Instant>,
     reason: Outcome,
+    sample: analytics::Sample,
 }
 
 impl Drop for Trace {
@@ -109,6 +110,20 @@ impl Drop for Trace {
             let _ = log.try_send(record.to_string());
         }
         if let Ok(mut activity) = self.monitor.lock() {
+            activity.in_flight -= 1;
+            if !matches!(
+                self.reason,
+                Outcome::Cancelled | Outcome::Completed | Outcome::Done | Outcome::Finished
+            ) {
+                activity.failures += 1;
+            }
+            self.sample.record = record.clone();
+            if let Some(router) = &activity.standby {
+                router.observe(&self.sample);
+            }
+            if let Some(tx) = &activity.telemetry {
+                let _ = tx.try_send(std::mem::take(&mut self.sample));
+            }
             activity.last_chat = Some(record);
         }
     }
@@ -118,6 +133,7 @@ pub(super) struct Reply {
     pub response: reqwest::Response,
     trace: Trace,
     events: Option<Events>,
+    json: Option<Vec<u8>>,
     deadline: Instant,
 }
 
@@ -125,12 +141,16 @@ pub(super) async fn send(
     request: reqwest::RequestBuilder,
     monitor: &proxy::Monitor,
 ) -> Result<Reply> {
+    let (client, request) = request.build_split();
+    let request = request.context("无法构建对话请求")?;
     let policy = {
         let mut activity = monitor.lock().unwrap();
         activity.requests += 1;
+        activity.in_flight += 1;
         activity.policy.clone()
     };
     let mut trace = Trace {
+        sample: analytics::Sample::new(&request),
         monitor: monitor.clone(),
         policy,
         start: Instant::now(),
@@ -140,7 +160,7 @@ pub(super) async fn send(
         last: None,
         reason: Outcome::Cancelled,
     };
-    let response = match timeout(trace.policy.headers, request.send()).await {
+    let response = match timeout(trace.policy.headers, client.execute(request)).await {
         Err(_) => {
             trace.reason = Outcome::HeadersTimeout;
             trace.status = Some(504);
@@ -173,9 +193,18 @@ pub(super) async fn send(
     Ok(Reply {
         deadline: now + trace.policy.first,
         response,
+        json: (!events && trace.reason != Outcome::HttpError).then(Vec::new),
         trace,
         events: events.then(Events::default),
     })
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Some(buf) = &self.json {
+            self.trace.sample.response(buf);
+        }
+    }
 }
 
 impl Reply {
@@ -207,9 +236,16 @@ impl Reply {
                 }
                 return Ok(None);
             };
+            if let Some(buf) = &mut self.json {
+                if buf.len() + bytes.len() <= 1024 * 1024 {
+                    buf.extend_from_slice(&bytes);
+                } else {
+                    self.json = None;
+                }
+            }
             let progress = match &mut self.events {
-                Some(events) => events.observe(&bytes, &mut t.reason),
-                None => !bytes.is_empty(),
+                Some(events) => events.observe(&bytes, &mut t.reason, &mut t.sample),
+                None => t.reason != Outcome::HttpError && !bytes.is_empty(),
             };
             if progress {
                 let now = Instant::now();
@@ -274,7 +310,12 @@ pub(super) fn heartbeat(kind: &str) -> bool {
 }
 
 impl Events {
-    fn observe(&mut self, bytes: &[u8], reason: &mut Outcome) -> bool {
+    fn observe(
+        &mut self,
+        bytes: &[u8],
+        reason: &mut Outcome,
+        sample: &mut analytics::Sample,
+    ) -> bool {
         let mut progress = false;
         for &b in bytes {
             let was_cr = self.cr;
@@ -296,7 +337,7 @@ impl Events {
             }
             if self.line.is_empty() {
                 if !self.skip && !self.data.is_empty() {
-                    progress |= self.record(reason);
+                    progress |= self.record(reason, sample);
                 }
                 self.skip = false;
                 self.data.clear();
@@ -312,7 +353,7 @@ impl Events {
         progress
     }
 
-    fn record(&self, reason: &mut Outcome) -> bool {
+    fn record(&self, reason: &mut Outcome, sample: &mut analytics::Sample) -> bool {
         if self.data == b"[DONE]" {
             if *reason == Outcome::Cancelled {
                 *reason = Outcome::Done;
@@ -322,6 +363,16 @@ impl Events {
         let Ok(event) = serde_json::from_slice::<Event>(&self.data) else {
             return false;
         };
+        if matches!(
+            event.kind,
+            "response.created"
+                | "response.completed"
+                | "response.incomplete"
+                | "response.failed"
+                | "response.usage"
+        ) {
+            sample.response(&self.data);
+        }
         match event.kind {
             "response.completed" => *reason = Outcome::Completed,
             "error" | "response.failed" | "response.incomplete" => *reason = Outcome::EventError,
