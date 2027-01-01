@@ -1,4 +1,5 @@
 import packageInfo from "../package.json";
+import { UsageDashboard, BudgetNotice } from "./UsageDashboard";
 import { GatewayOverview } from "./GatewayOverview";
 import { ExtensionChoice } from "./ExtensionChoice";
 import { ThemeOrder, type Theme, HOME_THEME_LIMIT } from "./ThemeOrder";
@@ -25,6 +26,7 @@ import {
   Plug,
   Puzzle,
   Network,
+  ChartColumn,
   Settings,
   Info,
   Sun,
@@ -232,10 +234,11 @@ const pages = [
   "DreamSkin 社区",
   "主题市场",
   "壁纸与外观",
-  "Codex 连接",
   "扩展设置",
   "网关配置",
+  "使用分析",
   "系统设置",
+  "Codex 连接",
   "关于与更新",
 ];
 const icons = [
@@ -245,10 +248,11 @@ const icons = [
   Orbit,
   Store,
   SunMoon,
-  Plug,
   Puzzle,
   Network,
+  ChartColumn,
   Settings,
+  Plug,
   Info,
 ];
 const names: Dict = {
@@ -1224,7 +1228,7 @@ function App() {
   async function check(apply = false) {
     report(await api(apply ? "apply" : "check"));
   }
-  const autoDetect = page === 6 && !connection.executable && !launching;
+  const autoDetect = page === 10 && !connection.executable && !launching;
   useEffect(() => {
     if (!autoDetect) {
       setDetectedExecutable("");
@@ -1910,7 +1914,7 @@ function App() {
           );
         })}
         <div className="bottom">
-          <button aria-label={statusText} onClick={() => navigate(6)}>
+          <button aria-label={statusText} onClick={() => navigate(10)}>
             <i className={applied ? "dot live" : "dot"} />
             <span>{statusText}</span>
           </button>
@@ -1928,8 +1932,9 @@ function App() {
                 : undefined
         }
       >
-        {page === 8 ? (
-          <GatewayOverview isolated={m.isolated} openSettings={() => navigate(7)} />
+        {!m.isolated && page !== 8 && <BudgetNotice open={() => navigate(8)}/>}
+        {page === 8 ? <UsageDashboard isolated={m.isolated} /> : page === 7 ? (
+          <GatewayOverview isolated={m.isolated} openSettings={() => navigate(6)} />
         ) : page === 1 && sorting ? (
           <ThemeOrder
             themes={themes}
@@ -1992,7 +1997,7 @@ function App() {
               </div>
             </div>
             {!status.total && (
-              <button className="tip" onClick={() => navigate(6)}>
+              <button className="tip" onClick={() => navigate(10)}>
                 <Plug />
                 尚未连接 Codex，查看连接设置
                 <ChevronRight />
@@ -2659,7 +2664,7 @@ function App() {
             </div>
           </>
         )}
-        {page === 6 && (
+        {page === 10 && (
           <>
             <div className="box">
               <Row
@@ -2729,7 +2734,7 @@ function App() {
             </p>
           </>
         )}
-        {page === 7 && (
+        {page === 6 && (
           <div className="extensions-grid">
             <ImageService isolated={m.isolated} />
             <SearchService isolated={m.isolated} />
@@ -2829,7 +2834,7 @@ function App() {
             </Row>
           </div>
         )}
-        {page === 10 && (
+        {page === 11 && (
           <div className="box about">
             <div className="about-brand">
               <img width="48" src="/logo.svg" alt="" />

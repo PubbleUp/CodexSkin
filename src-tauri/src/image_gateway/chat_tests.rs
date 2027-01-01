@@ -237,3 +237,46 @@ async fn diagnostics_rotate_without_saving_request_or_response_content() -> Resu
     assert!(!line.contains("private") && !line.contains("127.0.0.1"));
     Ok(())
 }
+
+#[tokio::test]
+async fn metering_preserves_stream_and_json_and_never_persists_text() -> Result<()> {
+    for stream in [true, false] {
+        let (monitor, _logs) = monitor();
+        let (tx, rx) = mpsc::sync_channel(4);
+        monitor.lock().unwrap().telemetry = Some(tx);
+        let raw = r#"{"model":"meter-test","output":"private response","usage":{"input_tokens":17,"output_tokens":8,"input_tokens_details":{"cached_tokens":3}}}"#;
+        let body = if stream {
+            format!("data: {{\"type\":\"response.completed\",\"response\":{raw}}}\n\n")
+        } else {
+            raw.into()
+        };
+        let expected = body.clone();
+        let relay = serve(Router::new().route(
+            "/responses",
+            post(move || {
+                let body = body.clone();
+                async move {
+                    (
+                        [(
+                            header::CONTENT_TYPE,
+                            if stream {
+                                "text/event-stream"
+                            } else {
+                                "application/json"
+                            },
+                        )],
+                        body,
+                    )
+                }
+            }),
+        ))
+        .await?;
+        let output = gateway(&relay, monitor).await?.send().await?.text().await?;
+        assert_eq!(output, expected);
+        let sample = json!(rx.try_recv()?);
+        assert_eq!(sample["usage"]["cached"], 3);
+        assert_eq!(sample["model"], "meter-test");
+        assert!(!sample.to_string().contains("private"));
+    }
+    Ok(())
+}

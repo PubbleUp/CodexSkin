@@ -734,6 +734,15 @@ async fn api(
     action: String,
     data: Value,
 ) -> Result<Value, String> {
+    if action.starts_with("usage_") {
+        if state.isolated || window.label() != "main" {
+            return Err("当前窗口无法访问使用分析".into());
+        }
+        let dir = state.dir.clone();
+        return tokio::task::spawn_blocking(move || image_gateway::analytics::action(&dir, &action, data))
+            .await.map_err(|_| "使用分析任务中断".to_string())?
+            .map_err(|e| e.to_string());
+    }
     if action == "api_key_display" {
         if state.isolated || window.label() != "main" {
             return Err("当前窗口无法查看密钥".into());

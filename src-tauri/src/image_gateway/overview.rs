@@ -93,7 +93,7 @@ pub(super) fn snapshot(dir: &Path, worker: Option<&Gateway>) -> Result<Value> {
     });
     result["activity"] = json!({
         "chatSeen":stats.chat, "requests": stats.requests, "last": stats.last_chat,
-        "inFlight":stats.in_flight, "failures":stats.failures,
+        "standby": stats.standby.as_ref().map(|r| r.status()), "inFlight":stats.in_flight, "failures":stats.failures,
         "images":stats.count, "searches":stats.searches,
     });
     if let Some(image) = &services.image {
