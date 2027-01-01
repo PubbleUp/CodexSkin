@@ -16,6 +16,8 @@ type Target = Arc<Mutex<Services>>;
 pub(super) struct Activity {
     pub chat: bool,
     pub requests: u64,
+    pub in_flight: u64,
+    pub failures: u64,
     pub last_chat: Option<Value>,
     pub policy: chat::Policy,
     pub searches: u64,

@@ -87,7 +87,7 @@ async fn missing_headers_return_504_and_real_failures_pass_through() -> Result<(
         }),
     ))
     .await?;
-    let req = gateway(&relay, monitor).await?;
+    let req = gateway(&relay, monitor.clone()).await?;
     let first = req.try_clone().unwrap().send().await?;
     assert_eq!(first.status(), StatusCode::GATEWAY_TIMEOUT);
     assert!(first.text().await?.contains("响应头超时"));
@@ -99,8 +99,13 @@ async fn missing_headers_return_504_and_real_failures_pass_through() -> Result<(
     for reason in ["headers_timeout", "http_error"] {
         let line = logs.try_recv()?;
         assert!(!line.contains("private") && !line.contains("127.0.0.1"));
-        assert_eq!(serde_json::from_str::<Value>(&line)?["reason"], reason);
+        let value = serde_json::from_str::<Value>(&line)?;
+        assert_eq!(value["reason"], reason);
+        assert!(value["first_ms"].is_null() && value["last_ms"].is_null());
     }
+    let stats = monitor.lock().unwrap();
+    assert_eq!(stats.in_flight, 0);
+    assert_eq!(stats.failures, 2);
     Ok(())
 }
 

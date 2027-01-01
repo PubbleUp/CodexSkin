@@ -109,6 +109,13 @@ impl Drop for Trace {
             let _ = log.try_send(record.to_string());
         }
         if let Ok(mut activity) = self.monitor.lock() {
+            activity.in_flight -= 1;
+            if !matches!(
+                self.reason,
+                Outcome::Cancelled | Outcome::Completed | Outcome::Done | Outcome::Finished
+            ) {
+                activity.failures += 1;
+            }
             activity.last_chat = Some(record);
         }
     }
@@ -128,6 +135,7 @@ pub(super) async fn send(
     let policy = {
         let mut activity = monitor.lock().unwrap();
         activity.requests += 1;
+        activity.in_flight += 1;
         activity.policy.clone()
     };
     let mut trace = Trace {
@@ -209,7 +217,7 @@ impl Reply {
             };
             let progress = match &mut self.events {
                 Some(events) => events.observe(&bytes, &mut t.reason),
-                None => !bytes.is_empty(),
+                None => t.reason != Outcome::HttpError && !bytes.is_empty(),
             };
             if progress {
                 let now = Instant::now();
