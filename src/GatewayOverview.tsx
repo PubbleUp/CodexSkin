@@ -49,6 +49,8 @@ type Snapshot = {
   timeouts?: { connect: number; headers: number; first: number; idle: number };
   activity?: {
     requests: number;
+    inFlight?: number;
+    failures?: number;
     images: number;
     searches: number;
     chatSeen: boolean;
@@ -272,17 +274,26 @@ function Overview({ data, openSettings }: { data: Snapshot; openSettings: () => 
               次
             </small>
           </div>
+          {activity.inFlight != null && (
+            <div className="gw-top" role="status">
+              <span className={"gw-badge " + (activity.inFlight ? "active" : "off")}>
+                进行中 {activity.inFlight} 次
+              </span>
+              {!!activity.failures && <span className="gw-badge">累计失败 {activity.failures} 次</span>}
+              <small>统计所有会话，每次重试单独计数</small>
+            </div>
+          )}
           {last ? (
             <Details
               rows={[
-                ["最近一次对话请求", new Date(last.end_unix_ms).toLocaleString("zh-CN", { hour12: false })],
+                ["上次请求结束时间", new Date(last.end_unix_ms).toLocaleString("zh-CN", { hour12: false })],
                 [
                   "结束原因",
                   (last.status ? "HTTP " + last.status + " · " : "") + (reasons[last.reason] || "未知"),
                 ],
                 ["收到响应头", elapsed(last.headers_ms)],
-                ["首个有效事件", elapsed(last.first_ms)],
-                ["最后有效事件", elapsed(last.last_ms)],
+                ["首个有效事件", elapsed(last.reason === "http_error" ? null : last.first_ms)],
+                ["最后有效事件", elapsed(last.reason === "http_error" ? null : last.last_ms)],
                 ["总耗时", elapsed(last.duration_ms)],
               ]}
             />
