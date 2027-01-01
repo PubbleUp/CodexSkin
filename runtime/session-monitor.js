@@ -12,6 +12,9 @@
     if (round.last?.state === state) return;
     if (round.last) round.last.until = time;
     const entry = {round, state, time};
+    if (state === 'request' || state === 'retry') {
+      entry.wait = round.last?.wait ?? {since: time};
+    }
     round.last = entry;
     session.history.push(entry);
     if (session.history.length > 200) session.history.shift();

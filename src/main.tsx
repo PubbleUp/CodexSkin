@@ -196,7 +196,7 @@ function SessionLogCard({ prefs, save }: { prefs: Dict; save: (value: Dict) => v
             <small>效果预览</small>
             <span><i style={{ background: logLabels.reason[0] }} />{logLabels.reason[selected + 1]} · 3.2s</span>
           </div>
-          <small>每个会话保留最近 200 条，刷新窗口或关闭功能后清空。</small>
+          <small>本机会话会从 Codex 诊断日志读取 HTTP 状态码，连续失败或等待满 2 分钟时提醒。每个会话保留最近 200 条，刷新窗口或关闭功能后清空。</small>
         </div>
       )}
     </section>

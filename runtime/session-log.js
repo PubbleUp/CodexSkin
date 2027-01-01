@@ -26,6 +26,12 @@
   const total = make(header,'span','total');
   const list = make(panel,'div','list');
   list.tabIndex = 0;
+  const controls = make(root,'div','controls');
+  const keep = make(controls,'button','keep','继续等待');
+  const cancel = make(controls,'button','cancel','停止');
+  const hint = make(controls,'span','hint','可用输入框的停止按钮结束本轮');
+  keep.type = cancel.type = 'button';
+  controls.hidden = true;
   const pill = make(root,'button','pill');
   pill.type = 'button';
   pill.title = '会话日志';
@@ -71,6 +77,38 @@
     if (node.textContent !== value) node.textContent = value;
   };
   const caption = state => labels[state][style === 'friendly' ? 2 : style === 'playful' ? 3 : 1];
+  function stopButton(anchor) {
+    const selector = '[data-codex-composer-root][data-composer-placement="thread"] button';
+    const buttons = [...anchor.querySelectorAll(selector)].filter(button =>
+      !button.disabled && button.getAttribute('aria-disabled') !== 'true' && button.getClientRects().length &&
+      (button.matches('[data-testid="stop-button"],[data-testid="stop-response-button"]') ||
+       /^(停止|停止生成|停止回复|Stop|Stop generating|Stop response)$/i.test(button.getAttribute('aria-label') || '')));
+    return buttons.length === 1 ? buttons[0] : undefined;
+  }
+  function handleWait(stop) {
+    const next = target();
+    if (!next || next.thread !== current?.thread || next.anchor !== current.anchor ||
+        monitor.sessions.get(next.thread)?.history.at(-1) !== rendered ||
+        !rendered?.wait || rendered.round.last !== rendered || rendered.round.end != null ||
+        rendered.round.idle != null || controls.hidden) return;
+    if (stop) {
+      const button = stopButton(next.anchor);
+      if (!button || monitor.sessions.get(next.thread).active.size !== 1) return;
+      button.click();
+    } else {
+      rendered.wait.dismissed = true;
+      render(Date.now());
+    }
+  }
+  keep.onclick = () => handleWait(false);
+  cancel.onclick = () => handleWait(true);
+  function describe(entry) {
+    const {state, wait} = entry;
+    if (!wait?.count) return caption(state);
+    const prefix = state === 'retry' ? caption(state) + ' · ' : '';
+    const reason = {502:'网关错误', 503:'服务不可用', 504:'网关超时', 429:'请求受限'}[wait.code];
+    return prefix + 'HTTP ' + wait.code + (reason ? ' ' + reason : '') + ' · 连续失败 ' + wait.count + ' 次';
+  }
   function duration(entry, now) {
     const {round, time, until} = entry;
     if (round.end != null && entry === round.last) {
@@ -88,13 +126,25 @@
     // The entire queue and editor stay together. Never insert into the editor.
     if (host.nextElementSibling !== current.anchor) current.anchor.before(host);
     const {round, state} = entry;
-    const changed = rendered !== entry || renderedStyle !== style;
-    if (changed) {
-      light.style.backgroundColor = labels[state][0];
-      light.classList.toggle('live', round.end == null);
-      setText(label, caption(state));
+    const wait = entry.wait;
+    const long = wait && now - wait.since >= 120000;
+    const warning = !!(wait?.count >= 2 || long);
+    const message = long && !wait.count && state !== 'retry' ? '等待过久' : describe(entry);
+    const changed = rendered !== entry || renderedStyle !== style || label.textContent !== message;
+    controls.hidden = !long || !!wait.dismissed;
+    if (!controls.hidden) {
+      cancel.hidden = monitor.sessions.get(current.thread).active.size !== 1 || !stopButton(current.anchor);
+      hint.hidden = !cancel.hidden;
     }
-    setText(elapsed, duration(entry, now));
+    pill.classList.toggle('warning', warning);
+    if (changed) {
+      light.style.backgroundColor = wait?.count || long ? labels.retry[0] : labels[state][0];
+      light.classList.toggle('live', round.end == null);
+      setText(label, message);
+      pill.title = wait?.count ? '连续失败 ' + wait.count + ' 次，最近一次 HTTP ' + wait.code +
+        '。由 Codex 决定是否重试。' : '会话日志';
+    }
+    setText(elapsed, wait ? seconds(now - wait.since) : duration(entry, now));
     if (!panel.hidden) {
       const name = round.model?.split('/').at(-1) || '模型未知';
       setText(model, name);
@@ -110,7 +160,7 @@
           previous = item.round;
           make(row,'i','dot').style.backgroundColor = labels[item.state][0];
           make(row,'time','time',clock.format(item.time));
-          const text = make(row,'span','label',caption(item.state));
+          const text = make(row,'span','label',describe(item));
           text.title = text.textContent;
           latestDuration = make(row,'span','duration',duration(item, now));
         }
@@ -230,15 +280,24 @@
       sync();
     }
     const round = monitor.sessions.get(current?.thread)?.history.at(-1)?.round;
-    if (current?.local && round && !round.model && !(round.lookups >= 3)) {
-      round.lookups = (round.lookups || 0) + 1;
-      return {thread: current.thread, turn: round.turn};
+    if (!document.hidden && current?.local && round) {
+      const model = !round.model && !(round.lookups >= 3);
+      if (model) round.lookups = (round.lookups || 0) + 1;
+      const wait = round.last?.wait;
+      if (model || wait) return {thread: current.thread, turn: round.turn,
+        model, since: wait?.since, warned: !!wait?.count};
     }
     return true;
   }
-  function fill(thread, turn, name) {
+  function fill(thread, turn, name, since, failures) {
     const round = monitor.sessions.get(thread)?.history.at(-1)?.round;
-    if (round?.turn === turn && !round.model) round.model = name;
+    if (!round || round.turn !== turn) return;
+    if (name && !round.model) round.model = name;
+    const wait = round.last?.wait;
+    if (wait && wait.since === since && failures && current?.local && current.thread === thread) {
+      [wait.count, wait.code] = failures;
+      schedule();
+    }
   }
   window.__cskinSessionLog = {owner, beat, fill, stop};
   return beat(style);

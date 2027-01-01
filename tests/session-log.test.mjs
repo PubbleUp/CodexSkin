@@ -150,3 +150,75 @@ test('log stays above queue, follows the visible thread and preserves scroll and
   await page.evaluate(install);
   assert.equal(await pill.count(),0);
 });
+
+test('HTTP warnings follow the current wait, and stopping requires one live native stop control', async t => {
+  const browser = await chromium.launch(process.platform === 'win32' ? {channel:'msedge'} : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  await page.setContent(`
+    <aside data-sidebar-archive-thread-id="a" data-app-action-sidebar-thread-active="true" data-app-action-sidebar-thread-host-id="local"></aside>
+    <main data-thread-composer-backdrop><div data-thread-find-composer>
+      <div data-codex-composer-root data-composer-placement="thread">
+        <button aria-label="停止" onclick="window.stops++">■</button>
+      </div>
+    </div></main>`);
+  await page.evaluate(() => {
+    window.stops = 0;
+    window.now = Date.now();
+    Date.now = () => window.now;
+    window.send = (method, extra = {}) => window.dispatchEvent(new MessageEvent('message', {
+      data: {message:{method,params:{threadId:'a',turnId:'one',model:'Alpha',...extra}}}
+    }));
+  });
+  await page.evaluate(install);
+  const pill = page.locator('.pill');
+  await page.evaluate(() => {
+    send('turn/started');
+    const api = window.__cskinSessionLog;
+    window.start = api.beat('formal').since;
+    api.fill('b','one',null,start,[2,504]);
+    api.fill('a','two',null,start,[2,504]);
+    api.fill('a','one',null,start-1,[2,504]);
+  });
+  await pill.waitFor();
+  assert.doesNotMatch(await pill.innerText(),/504/);
+  await page.evaluate(() => {
+    window.now += 119999;
+    window.__cskinSessionLog.fill('a','one',null,start,[2,504]);
+  });
+  await page.locator('.pill.warning').waitFor();
+  assert.match(await pill.innerText(),/HTTP 504 网关超时 · 连续失败 2 次/);
+  assert.equal(await page.locator('.keep').isVisible(),false);
+  await page.evaluate(() => {
+    window.now += 53001;
+    send('error',{willRetry:true});
+    window.__cskinSessionLog.fill('a','one',null,start,[3,502]);
+  });
+  await page.locator('.keep').waitFor();
+  assert.match(await pill.innerText(),/正在重试 · HTTP 502 网关错误 · 连续失败 3 次/);
+  assert.match(await pill.innerText(),/173\.0s/);
+  await page.locator('.keep').click();
+  assert.equal(await page.locator('.controls').isVisible(),false);
+  assert.equal(await page.evaluate(()=>window.stops),0);
+  await page.evaluate(() => {
+    send('item/started',{item:{type:'reasoning'}});
+    send('thread/tokenUsage/updated');
+    window.now += 122000;
+    window.__cskinSessionLog.fill('a','one',null,start,[4,504]);
+  });
+  await page.locator('.cancel').waitFor();
+  assert.match(await pill.innerText(),/等待过久/);
+  await page.evaluate(() => {
+    const b = document.querySelector('button');
+    b.after(b.cloneNode(true));
+  });
+  await page.locator('.hint').waitFor();
+  assert.equal(await page.locator('.cancel').isVisible(),false);
+  await page.evaluate(() => document.querySelector('button').remove());
+  await page.locator('.cancel').click();
+  assert.equal(await page.evaluate(()=>window.stops),1);
+  await page.evaluate(() => send('turn/completed',{status:'interrupted'}));
+  await page.locator('.controls').waitFor({state:'hidden'});
+  assert.match(await pill.innerText(),/已取消/);
+});
