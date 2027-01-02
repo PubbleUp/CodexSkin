@@ -174,6 +174,7 @@ struct Running {
 
 #[derive(Default)]
 pub struct Gateway {
+    restarting: bool,
     running: Option<Running>,
     error: String,
     search_error: String,
@@ -359,6 +360,10 @@ pub(super) fn key_display(dir: &Path, data: &Value) -> Result<String> {
 pub async fn action(state: &Store, op: &str, data: Value) -> Result<Value> {
     let dir = &state.dir;
     let gateway = &state.gateway;
+    if op == "gateway_restart" {
+        ensure!(!state.isolated, "隔离模式下无法重启网关");
+        return gateway.restart(dir, data["pid"].as_u64().context("缺少网关进程号")?).await;
+    }
     if op == "gateway_overview" {
         ensure!(!state.isolated, "隔离模式下无法读取网关配置");
         return gateway.overview(dir).await;

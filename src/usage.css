@@ -226,6 +226,10 @@
 .ua tr:last-child td {
   border-bottom: none;
 }
+.ua .ua-thread {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .ua .ua-link {
   border: 0;
   background: transparent;

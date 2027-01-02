@@ -47,6 +47,7 @@ const row = (source, time, status, reason, extra = {}) => ({
 const mock = {
   config: cfg,
   projects: {},
+  threadCreatedAt: { alpha: Date.UTC(2027, 0, 1, 17, 2, 3) },
   diagnostics: true,
   rows: [
     row("legacy", at, 504, "headers_timeout", {
@@ -61,6 +62,7 @@ const mock = {
     }),
     row("http", at + 5, 504, "http_error"),
     row("gateway", at + 7000, 200, "completed", {
+      effort: "xhigh",
       usage,
       record: {
         end_unix_ms: at + 7000,
@@ -84,6 +86,28 @@ const mock = {
     row("history", at + 7010, null, "usage", { usage }),
   ],
 };
+test("delayed custom usage counts once and keeps the gateway details", () => {
+  const gateway = row("gateway", at, 200, "completed", { usage });
+  const history = row("history", at + 15000, null, "usage", {
+    usage, provider: "custom",
+  });
+  const run = (...rows) => merge({ ...mock, rows }, cfg);
+  for (const delay of [15000, 61000, 68000, 3600000]) {
+    const late = { ...history, record: { ...history.record, end_unix_ms: at + delay } };
+    const merged = run(gateway, late);
+    assert.deepEqual(merged, run(gateway));
+    assert.equal(stats(merged).tokens, 120);
+    assert.equal(stats(merged).cost, 0.001);
+    const headers = row("http", at + 3000, 200, "headers");
+    assert.deepEqual(run(gateway, headers, late), run(gateway, headers));
+  }
+  assert.deepEqual(run(history), []);
+  assert.equal(run(gateway, gateway, history).length, 2);
+  const missing = { ...gateway, usage: null };
+  const near = row("history", at + 100, null, "usage", { usage });
+  assert.deepEqual(run(missing, near)[0].usage, usage);
+  assert.equal(run(missing, { ...near, turn: "other" })[0].usage, null);
+});
 test("one billed completion, two attempts, one retry and one turn", () => {
   const rows = merge(mock, cfg),
     s = stats(rows);
@@ -152,12 +176,17 @@ test("usage screens, pricing, drill-down, backup settings and date chart", async
             namespace: "mock",
           }));
           b.onLoad({ filter: /.*/, namespace: "mock" }, () => ({
-            contents: "export const invoke=(_,a)=>window.invoke(a)",
+            contents: `export const invoke=(_,a)=>window.invoke(a);
+              export async function listen(name, cb) {
+                window.addEventListener(name, cb);
+                return () => window.removeEventListener(name, cb);
+              }`,
           }));
         },
       },
     ],
   });
+  await page.clock.install();
   await page.setContent(
     '<html data-mode="dark"><body><main><div id="root"></div></main></body></html>',
   );
@@ -167,7 +196,14 @@ test("usage screens, pricing, drill-down, backup settings and date chart", async
   });
   await page.evaluate((data) => {
     window.invoke = async ({ action, data: params }) => {
-      if (action === "usage_snapshot") return data;
+      if (action === "usage_watch") {
+        window.watching = !params.stop && !window.gatewayOff;
+        return window.watching ? "test-watch" : null;
+      }
+      if (action === "usage_snapshot") {
+        window.reads = (window.reads || 0) + 1;
+        return data;
+      }
       if (action === "usage_route")
         return { url: "", mode: "primary", threshold: 3, cooldown: 120 };
       if (action === "usage_save") window.saved = params.config;
@@ -212,8 +248,52 @@ test("usage screens, pricing, drill-down, backup settings and date chart", async
   );
   await click("项目分析");
   await click("project");
-  await page.locator(".ua-link").first().click();
+  const session = page.locator(".ua-link .ua-thread").first();
+  assert.equal(await session.textContent(), "01-02 01:02:03");
+  assert.equal(await session.getAttribute("title"), "2027-01-02 01:02:03（上海时间）");
+  await session.click();
   await page.getByText(/请求时间线/).waitFor();
+  await page.getByText("实时监听").waitFor();
+  for (const selector of ["button .ua-thread", "td .ua-thread"]) {
+    assert.equal(await page.locator(selector).first().textContent(), "01-02 01:02:03");
+  }
+  assert.equal(await page.getByRole("columnheader", { name: "思考等级" }).count(), 1);
+  assert.equal(await page.getByText("xhigh", { exact: true }).count(), 1);
+  const reads = () => page.evaluate(() => window.reads);
+  const before = await reads();
+  await page.clock.fastForward(61000);
+  assert.equal(await reads(), before);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("usage-changed"));
+    window.dispatchEvent(new Event("usage-changed"));
+  });
+  await page.clock.fastForward(300);
+  assert.equal(await reads(), before + 1);
+  await click("刷新");
+  assert.equal(await reads(), before + 2);
+  const hide = (hidden) => page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await hide(true);
+  await page.waitForFunction(() => window.watching === false);
+  await page.evaluate(() => window.dispatchEvent(new Event("usage-changed")));
+  await page.clock.fastForward(500);
+  assert.equal(await reads(), before + 2);
+  await hide(false);
+  await page.waitForFunction((expected) => window.watching && window.reads === expected, before + 3, { timeout: 3000 });
+  assert.equal(await reads(), before + 3);
+  await page.evaluate(() => {
+    window.gatewayOff = true;
+    window.dispatchEvent(new Event("usage-gateway-changed"));
+  });
+  await page.getByText("网关未启用").waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => window.watching), false);
+  await page.evaluate(() => {
+    window.gatewayOff = false;
+    window.dispatchEvent(new Event("usage-gateway-changed"));
+  });
+  await page.getByText("实时监听").waitFor({ timeout: 3000 });
   await click("费用与预算");
   await page
     .locator("td")
@@ -254,7 +334,7 @@ test("built-in standard tier, aliases and custom pricing", () => {
   const data = {
     ...mock,
     rows: [
-      row("history", at, null, "usage", { model: "gpt-6.3-astra", usage }),
+      row("gateway", at, 200, "completed", { model: "gpt-6.3-astra", usage }),
     ],
   };
   assert.equal(merge(data, cfg)[0].cost, 1220 / 1e6);

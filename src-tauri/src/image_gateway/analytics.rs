@@ -1,14 +1,92 @@
 //! @author PubbleUp
 //! Keep only metering fields. The bounded queue never holds message bodies.
 use super::*;
+use notify::{RecursiveMode, Watcher};
 use rusqlite::params;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Seek, SeekFrom},
     sync::mpsc,
 };
+use tauri::Emitter;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
+
+// The worker runs in a separate process. Never watch SQLite files directly:
+// reading a snapshot also writes history cursors and would trigger a loop.
+const SIGNAL: &str = "usage.changed";
+fn watch_changes(
+    dir: &Path,
+    changed: impl Fn() + Send + 'static,
+) -> Result<notify::RecommendedWatcher> {
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if let Ok(event) = event
+            && !event.kind.is_access()
+            && event
+                .paths
+                .iter()
+                .any(|p| p.file_name().is_some_and(|n| n == SIGNAL))
+        {
+            changed();
+        }
+    })?;
+    watcher.watch(dir, RecursiveMode::NonRecursive)?;
+    Ok(watcher)
+}
+
+#[derive(Default)]
+pub(crate) struct Notifications(Mutex<Option<(String, notify::RecommendedWatcher)>>);
+
+fn has_budget(config: &Value) -> bool {
+    let limit = |v: &Value| v.as_f64().is_some_and(|x| x > 0.0);
+    let monthly = |v: &Value| limit(&v["month"]) || limit(&v["tokens"]);
+    limit(&config["day"])
+        || monthly(config)
+        || config["prices"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(monthly))
+}
+
+fn budget_enabled(dir: &Path) -> Result<bool> {
+    if !dir.join("usage.sqlite").exists() {
+        return Ok(false);
+    }
+    let db = Connection::open_with_flags(
+        dir.join("usage.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let raw: String = db.query_row(
+        "SELECT coalesce((SELECT data FROM preferences WHERE k='pricing'),'{}')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(has_budget(&serde_json::from_str(&raw)?))
+}
+
+pub(crate) fn notifications(app: &tauri::AppHandle, dir: &Path, data: Value) -> Result<Value> {
+    let state = app.state::<Notifications>();
+    let mut slot = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(id) = data["stop"].as_str() {
+        if slot.as_ref().is_some_and(|(current, _)| current == id) {
+            *slot = None;
+        }
+        return Ok(Value::Null);
+    }
+    *slot = None;
+    if data["budget"] == true && !budget_enabled(dir)? {
+        return Ok(json!("disabled"));
+    }
+    if !Config::load(dir)?.enabled && !search::Settings::load(dir)?.enabled {
+        return Ok(Value::Null);
+    }
+    let handle = app.clone();
+    let watcher = watch_changes(dir, move || {
+        let _ = handle.emit_to("main", "usage-changed", ());
+    })?;
+    let id = Uuid::new_v4().to_string();
+    *slot = Some((id.clone(), watcher));
+    Ok(json!(id))
+}
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -18,6 +96,7 @@ pub(super) struct Sample {
     pub thread: String,
     turn: String,
     model: String,
+    effort: String,
     project: String,
     usage: Option<Usage>,
     source: String,
@@ -65,6 +144,12 @@ fn usage(v: &Value) -> Option<Usage> {
         reasoning,
     })
 }
+fn effort(s: &str) -> String {
+    match s {
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" => s.into(),
+        _ => String::new(),
+    }
+}
 impl Sample {
     pub fn new(req: &reqwest::Request) -> Self {
         let get = |name: &str| {
@@ -73,6 +158,25 @@ impl Sample {
                 .and_then(|h| h.to_str().ok())
                 .unwrap_or_default()
         };
+        #[derive(Deserialize)]
+        struct Options {
+            reasoning: Option<Value>,
+            reasoning_effort: Option<String>,
+        }
+        let requested = req
+            .body()
+            .and_then(|body| body.as_bytes())
+            .and_then(|bytes| serde_json::from_slice::<Options>(bytes).ok())
+            .map(|opts| {
+                effort(
+                    opts.reasoning
+                        .as_ref()
+                        .and_then(|v| v["effort"].as_str())
+                        .or(opts.reasoning_effort.as_deref())
+                        .unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default();
         let meta: Value = serde_json::from_str(get("x-codex-turn-metadata")).unwrap_or_default();
         let thread = [
             val(&meta, "thread_id"),
@@ -86,6 +190,7 @@ impl Sample {
         .unwrap_or_default();
         Self {
             thread,
+            effort: requested,
             turn: id(val(&meta, "turn_id")),
             provider: req.url().origin().ascii_serialization(),
             source: "gateway".into(),
@@ -96,11 +201,17 @@ impl Sample {
         #[derive(Deserialize)]
         struct Meter {
             model: Option<String>,
+            reasoning: Option<Value>,
             usage: Option<Value>,
             response: Option<Box<Meter>>,
         }
         if let Ok(m) = serde_json::from_slice::<Meter>(bytes) {
             let m = m.response.as_deref().unwrap_or(&m);
+            if self.effort.is_empty()
+                && let Some(reasoning) = &m.reasoning
+            {
+                self.effort = effort(val(reasoning, "effort"));
+            }
             if let Some(name) = &m.model {
                 self.model = label(name)
             }
@@ -141,7 +252,9 @@ pub(super) fn writer(dir: &Path) -> mpsc::SyncSender<Sample> {
                 if let Some(conn) = db.as_ref()
                     && let Some(at) = s.record["end_unix_ms"].as_i64()
                 {
-                    let _ = insert(conn, &Uuid::new_v4().to_string(), at, &s);
+                    if insert(conn, &Uuid::new_v4().to_string(), at, &s).is_ok() {
+                        let _ = fs::write(dir.join(SIGNAL), at.to_le_bytes());
+                    }
                 }
             }
         });
@@ -171,6 +284,7 @@ struct Cursor {
     thread: String,
     turn: String,
     model: String,
+    effort: String,
     provider: String,
     project: String,
     total: Option<u64>,
@@ -183,7 +297,11 @@ fn import_one(db: &Connection, path: &Path, key: &str) -> Result<()> {
             Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?))
         })
         .ok()
-        .and_then(|(p, m)| Some((p, serde_json::from_str::<Cursor>(&m).ok()?)))
+        .and_then(|(p, m)| {
+            let value: Value = serde_json::from_str(&m).ok()?;
+            value.get("effort")?;
+            Some((p, serde_json::from_value::<Cursor>(value).ok()?))
+        })
         .filter(|(p, _)| *p <= size)
         .unwrap_or_default();
     if pos == size {
@@ -225,11 +343,24 @@ fn import_one(db: &Connection, path: &Path, key: &str) -> Result<()> {
             "turn_context" => {
                 meta.turn = id(val(p, "turn_id"));
                 meta.model = label(val(p, "model"));
+                meta.effort = effort(val(p, "effort"));
+                if meta.effort.is_empty() {
+                    meta.effort = effort(val(
+                        &p["collaboration_mode"]["settings"],
+                        "reasoning_effort",
+                    ));
+                }
                 if !val(p, "cwd").is_empty() {
                     meta.project = project(val(p, "cwd"))
                 }
             }
-            "event_msg" if p["type"] == "task_started" => meta.turn = id(val(p, "turn_id")),
+            "event_msg" if p["type"] == "task_started" => {
+                let turn = id(val(p, "turn_id"));
+                if turn != meta.turn {
+                    meta.effort.clear();
+                }
+                meta.turn = turn;
+            }
             "event_msg" if p["type"] == "token_count" && !meta.thread.is_empty() => {
                 let Some(at) = time(&v) else { continue };
                 let info = &p["info"];
@@ -248,6 +379,7 @@ fn import_one(db: &Connection, path: &Path, key: &str) -> Result<()> {
                     thread: meta.thread.clone(),
                     turn: meta.turn.clone(),
                     model: meta.model.clone(),
+                    effort: meta.effort.clone(),
                     usage: Some(u),
                     record: json!({"end_unix_ms":at,"reason":"usage"}),
                 };
@@ -262,7 +394,10 @@ fn import_one(db: &Connection, path: &Path, key: &str) -> Result<()> {
     }
     let tx = db.unchecked_transaction()?;
     for (k, at, s) in items {
-        insert(&tx, &k, at, &s)?
+        tx.execute(
+            "INSERT OR REPLACE INTO samples VALUES(?1,?2,?3)",
+            params![k, at, serde_json::to_string(&s)?],
+        )?;
     }
     tx.execute(
         "INSERT OR REPLACE INTO cursors VALUES(?1,?2,?3)",
@@ -337,7 +472,10 @@ fn diagnostics(db: &Connection, home: &Path, start: i64) -> Result<()> {
     }
     let tx = db.unchecked_transaction()?;
     for (k, at, s) in items {
-        insert(&tx, &k, at, &s)?
+        tx.execute(
+            "INSERT OR REPLACE INTO samples VALUES(?1,?2,?3)",
+            params![k, at, serde_json::to_string(&s)?],
+        )?;
     }
     tx.commit()?;
     Ok(())
@@ -440,25 +578,90 @@ pub(crate) fn action(dir: &Path, action: &str, data: Value) -> Result<Value> {
     let truncated = samples.len() > 100000;
     samples.truncate(100000);
     let mut projects = HashMap::new();
+    let mut created = HashMap::new();
+    let visible: std::collections::HashSet<_> = samples
+        .iter()
+        .filter_map(|row| row["thread"].as_str())
+        .collect();
     if let Some(conn) = crate::session_log::database(&home, "state_")
-        && let Ok(mut q) = conn.prepare("SELECT id,cwd FROM threads")
-        && let Ok(rows) = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        && let Ok(mut q) = conn
+            .prepare("SELECT id,cwd,created_at FROM threads")
+            .or_else(|_| conn.prepare("SELECT id,cwd,NULL FROM threads"))
+        && let Ok(rows) = q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2).ok(),
+            ))
+        })
     {
-        for (key, cwd) in rows.flatten() {
+        for (key, cwd, timestamp) in rows.flatten() {
             let key = id(&key);
-            if !key.is_empty() {
+            if !key.is_empty() && visible.contains(key.as_str()) {
+                if let Some(at) = timestamp.filter(|v| *v > 0) {
+                    let ms = if at < 100_000_000_000 { at * 1000 } else { at };
+                    created.insert(key.clone(), ms);
+                }
                 projects.insert(key, project(&cwd));
             }
         }
     }
     Ok(
-        json!({"rows":samples,"projects":projects,"truncated":truncated,"skipped":skipped,"diagnostics":diagnostics_ok,"config":serde_json::from_str::<Value>(&config)?}),
+        json!({"rows":samples,"projects":projects,"threadCreatedAt":created,"truncated":truncated,"skipped":skipped,"diagnostics":diagnostics_ok,"config":serde_json::from_str::<Value>(&config)?}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_is_per_request() {
+        let request = reqwest::Client::new()
+            .post("http://localhost")
+            .body(r#"{"reasoning":{"effort":"xhigh"},"input":"private"}"#)
+            .build()
+            .unwrap();
+        let mut sample = Sample::new(&request);
+        assert_eq!(sample.effort, "xhigh");
+        sample.response(br#"{"response":{"reasoning":{"effort":"low"}}}"#);
+        assert_eq!(sample.effort, "xhigh");
+        assert!(!serde_json::to_string(&sample).unwrap().contains("private"));
+        let mut other = Sample::default();
+        other.response(br#"{"reasoning":{"effort":"high"}}"#);
+        assert_eq!(other.effort, "high");
+        assert!(effort("unknown").is_empty());
+    }
+    #[test]
+    fn only_positive_limits_activate_background_usage() {
+        assert!(!has_budget(
+            &json!({"day":0,"prices":[{"input":5,"month":0}]})
+        ));
+        assert!(has_budget(&json!({"prices":[{"tokens":1}]})));
+        assert!(has_budget(&json!({"day":0.01})));
+    }
+    #[test]
+    fn committed_sample_notifies_ui() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (tx, rx) = mpsc::channel();
+        let _watcher = watch_changes(dir.path(), move || {
+            let _ = tx.send(());
+        })?;
+        let db = open(dir.path())?;
+        let sender = writer(dir.path());
+        sender
+            .send(Sample {
+                record: json!({"end_unix_ms": 42}),
+                ..Default::default()
+            })
+            .unwrap();
+        rx.recv_timeout(Duration::from_secs(5))?;
+        assert_eq!(
+            db.query_row("SELECT at FROM samples", [], |r| r.get::<_, i64>(0))?,
+            42
+        );
+        Ok(())
+    }
     #[test]
     fn import_is_incremental_and_private() -> Result<()> {
         let temp = tempfile::tempdir()?;
