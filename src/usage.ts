@@ -18,6 +18,7 @@ export type Sample = {
     last_ms?: number;
   };
   thread: string;
+  effort?: string;
   turn: string;
   model: string;
   provider: string;
@@ -49,6 +50,7 @@ export type Config = {
 export type Snapshot = {
   rows: Sample[];
   projects: Record<string, string>;
+  threadCreatedAt?: Record<string, number>;
   diagnostics: boolean;
   truncated: boolean;
   skipped: number;
@@ -119,6 +121,7 @@ function link(a: Entry, b: Entry) {
   if (!a.thread) a.thread = b.thread;
   if (!a.turn) a.turn = b.turn;
   if (!a.model) a.model = b.model;
+  if (!a.effort) a.effort = b.effort;
   if (!a.provider) a.provider = b.provider;
   if (!a.project) a.project = b.project;
   if (!a.usage) a.usage = b.usage;
@@ -191,9 +194,23 @@ export function merge(data: Snapshot, config: Config) {
     others.filter((r) => r.ok === null),
     (r) => r.thread + "/" + r.turn,
   );
+  // History may enrich an actual request, but never creates a billable row.
   const used = new Set<Entry>();
+  const usageKey = (r: Entry) =>
+    JSON.stringify([r.thread, r.turn, r.model, r.usage?.input, r.usage?.output]);
+  const metered = groups(
+    calls.filter((x) => x.ok && x.thread && x.turn && x.model && x.usage),
+    usageKey,
+  );
   for (const list of byTurn.values()) list.reverse();
-  for (const r of rows.filter((r) => r.source === "history")) {
+  for (const r of rows) {
+    if (r.source !== "history" || !r.usage) continue;
+    const exact = metered.get(usageKey(r));
+    if (exact) {
+      // Even a late or ambiguous duplicate must not fill another request.
+      if (exact.length === 1) link(exact[0], r);
+      continue;
+    }
     const match = close(
       calls,
       r.at,
@@ -202,29 +219,41 @@ export function merge(data: Snapshot, config: Config) {
         !used.has(x) &&
         x.ok === true &&
         compatible(x, r) &&
+        (!x.model || !r.model || x.model === r.model) &&
         (x.usage
           ? x.usage.input === r.usage?.input &&
             x.usage.output === r.usage?.output
           : !!x.thread),
     );
-    const list = byTurn.get(r.thread + "/" + r.turn);
-    const http = list?.find(
-      (x) => !used.has(x) && x.at <= r.at + 350 && x.at >= r.at - 3600000,
-    );
     if (match) {
       link(match, r);
       used.add(match);
-    } else if (http) {
+      continue;
+    }
+    if (!r.thread || !r.turn) continue;
+    const http = byTurn.get(r.thread + "/" + r.turn)?.find(
+      (x) => !used.has(x) && !x.usage && (!x.model || !r.model || x.model === r.model) &&
+        x.at <= r.at + 350 && x.at >= r.at - 3600000,
+    );
+    if (http) {
       link(http, r);
       http.ok = true;
       http.record = { ...http.record, reason: "completed" };
       used.add(http);
-    } else others.push(r);
+    }
   }
   const out = calls.concat(others).sort((a, b) => a.at - b.at);
+  const turnEfforts = new Map<string, string>();
+  for (const r of rows) {
+    if (r.source !== "history" || !r.effort || !r.thread || !r.turn) continue;
+    const key = r.thread + "/" + r.turn;
+    const previous = turnEfforts.get(key);
+    turnEfforts.set(key, previous === undefined || previous === r.effort ? r.effort : "");
+  }
   const prev = new Map<string, Entry>(),
     prices = new Map(config.prices.map((p) => [p.model, p]));
   for (const e of out) {
+    if (!e.effort && e.thread && e.turn) e.effort = turnEfforts.get(e.thread + "/" + e.turn);
     e.project = e.project || data.projects[e.thread] || "";
     e.cost = cost(
       e.usage,
