@@ -31,7 +31,7 @@ test("gateway restart protects active requests and requires confirmation", async
       const current = !!window.calls.length;
       return {
         state: "active", configured: null, route: { local: "http://localhost", pid: current ? 42 : 41 },
-        worker: { current, version: current ? "2.7.5" : undefined, clientVersion: "2.7.5" },
+        worker: { current, version: current ? "2.8.0" : undefined, clientVersion: "2.8.0" },
         activity: { requests: 1, inFlight: window.active, images: 0, searches: 0 }
       };
     };
