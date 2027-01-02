@@ -399,9 +399,15 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
-        "gateway_overview" | "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
+        "gateway_restart" | "gateway_overview" | "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
-            return image_gateway::action(state, action, v).await,
+        {
+            let result = image_gateway::action(state, action, v).await;
+            if matches!(action, "gateway_restart" | "image_save" | "image_disable" | "image_clear" | "search_save" | "search_disable" | "search_clear") {
+                let _ = app.emit_to("main", "usage-gateway-changed", ());
+            }
+            return result;
+        },
         "environment_time" => {
             ensure!(!state.isolated, "隔离模式下无法访问 Codex 配置");
             let omit = v.get("omit")
@@ -739,6 +745,9 @@ async fn api(
             return Err("当前窗口无法访问使用分析".into());
         }
         let dir = state.dir.clone();
+        if action == "usage_watch" {
+            return image_gateway::analytics::notifications(&app, &dir, data).map_err(|e| e.to_string());
+        }
         return tokio::task::spawn_blocking(move || image_gateway::analytics::action(&dir, &action, data))
             .await.map_err(|_| "使用分析任务中断".to_string())?
             .map_err(|e| e.to_string());
@@ -885,6 +894,7 @@ fn main() {
  if isolated.is_some(){prefs.port=std::env::var("CODEX_SKIN_TEST_PORT").ok().and_then(|x|x.parse().ok()).unwrap_or(48763);}
  app.manage(Store{gateway:Default::default(),dir,prefs:Mutex::new(prefs),isolated:isolated.is_some(),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(900)).build()?,instance:fresh(),revision:AtomicU64::new(1),monitor:Default::default(),wake:tokio::sync::Notify::new(),mutate:Default::default()});
  tray::install(app)?;
+ app.manage(image_gateway::analytics::Notifications::default());
  image_gateway::init(app.handle());
  let a=app.handle().clone();if !std::env::args().any(|arg|arg=="--background") || !a.state::<Store>().prefs.lock().unwrap().silent {show(&a)}
  tauri::async_runtime::spawn(async move {

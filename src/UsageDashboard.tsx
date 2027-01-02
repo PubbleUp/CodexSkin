@@ -1,4 +1,5 @@
 // @author PubbleUp
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -51,8 +52,14 @@ const sec = (n?: number | null) => (n == null ? "—" : num(n / 1000) + " 秒");
 const stamp = (t: number) =>
   new Date(t + 28800000).toISOString().slice(5, 19).replace("T", " ");
 const name = (s: string) => s || "未关联";
-const short = (s: string) =>
-  s ? s.slice(0, 13) + "…" + s.slice(-5) : "未关联";
+function ThreadTime({ id, created }: { id: string; created: Snapshot["threadCreatedAt"] }) {
+  const at = created?.[id];
+  if (!at || !Number.isFinite(at) || at > 8.63e15 || at < 0) {
+    return <span className="ua-thread">{!id || id === "未关联" ? "未关联" : "时间未知"}</span>;
+  }
+  const full = new Date(at + 28800000).toISOString().slice(0, 19).replace("T", " ");
+  return <span className="ua-thread" title={full + "（上海时间）"}>{full.slice(5)}</span>;
+}
 const sorted = (arr: Entry[], key: (e: Entry) => string) =>
   [...groups(arr, key)].sort((a, b) => b[1].length - a[1].length);
 const health = (rows: Entry[]) => {
@@ -120,7 +127,7 @@ function Table({ heads, rows }: { heads: string[]; rows: ReactNode[][] }) {
     <small>所选范围暂无记录</small>
   );
 }
-function Timeline({ rows }: { rows: Entry[] }) {
+function Timeline({ rows, created }: { rows: Entry[]; created: Snapshot["threadCreatedAt"] }) {
   const [filter, set] = useState("全部");
   const visible = rows.filter(
     (r) =>
@@ -150,13 +157,14 @@ function Timeline({ rows }: { rows: Entry[] }) {
         heads={[
           "结束时间",
           "模型 / 线路",
+          "思考等级",
           "状态",
           "首事件",
           "耗时",
           "Token",
           "缓存命中率",
           "预估费用",
-          "会话 / 轮次",
+          "会话创建时间",
         ]}
         rows={visible.map((e) => [
           <span title={day(e.at)}>{stamp(e.at)}</span>,
@@ -164,6 +172,7 @@ function Timeline({ rows }: { rows: Entry[] }) {
             {name(e.model)}
             <small>{name(e.provider)}</small>
           </>,
+          e.effort || "—",
           <span className={e.ok === false ? "ua-bad" : e.ok ? "ua-good" : ""}>
             {e.retry ? "重试 · " : ""}
             {e.record.status} {reason[e.record.reason] || "未知"}
@@ -173,7 +182,6 @@ function Timeline({ rows }: { rows: Entry[] }) {
                   http: "诊断记录",
                   legacy: "网关日志",
                   gateway: "本地网关",
-                  history: "历史用量",
                 }[e.source]
               }
             </small>
@@ -192,10 +200,7 @@ function Timeline({ rows }: { rows: Entry[] }) {
             {pct(cacheRate(e.usage))}
           </span>,
           money(e.cost),
-          <span title={e.thread + " / " + e.turn}>
-            {short(e.thread)}
-            <small>{short(e.turn)}</small>
-          </span>,
+          <ThreadTime id={e.thread} created={created} />,
         ])}
       />
       <small>
@@ -828,7 +833,84 @@ function Standby({ gw }: { gw?: Gateway }) {
 }
 
 const DAY = 86400000;
+function useUsageActivity(budget: boolean, enabled = true) {
+  const [active, setActive] = useState(budget || !document.hidden);
+  const [generation, update] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const visibility = () => setActive(!document.hidden);
+    if (!budget) {
+      visibility();
+      document.addEventListener("visibilitychange", visibility);
+    }
+    const off = listen("usage-gateway-changed", () => update((n) => n + 1));
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      void off.then((stop) => stop()).catch(console.error);
+    };
+  }, [budget, enabled]);
+  return { active, generation };
+}
+
+function subscribeUsage(load: () => Promise<void>, budget: boolean, status?: (label: string) => void) {
+  let disposed = false, pending = false, dirty = false;
+  let timer: number | undefined;
+  let stop: (() => void) | undefined;
+  async function run() {
+    if (disposed || pending) return;
+    dirty = false;
+    pending = true;
+    try {
+      await load();
+    } finally {
+      pending = false;
+      if (dirty && !disposed) schedule();
+    }
+  }
+  function schedule() {
+    if (disposed) return;
+    dirty = true;
+    if (pending || timer !== undefined) return;
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      void run();
+    }, 200);
+  }
+  let id: string | null = null;
+  function release() {
+    stop?.();
+    stop = undefined;
+    if (id) void api("usage_watch", { stop: id }).catch(console.error);
+    id = null;
+  }
+  async function startWatching() {
+    try {
+      stop = await listen("usage-changed", schedule);
+      if (disposed) return release();
+      const result = await api<string | null>("usage_watch", { budget });
+      if (result === "disabled") return release();
+      id = result;
+      if (disposed) return release();
+      if (!id) release();
+      status?.(id ? "实时监听" : "网关未启用");
+    } catch {
+      release();
+      if (disposed) return;
+      status?.("监听失败，请手动刷新");
+    }
+    await run();
+  }
+  void startWatching();
+  return () => {
+    disposed = true;
+    window.clearTimeout(timer);
+    release();
+  };
+}
+
 export function UsageDashboard({ isolated }: { isolated: boolean }) {
+  const [watchStatus, setWatchStatus] = useState("");
+  const { active, generation } = useUsageActivity(false, !isolated);
   const today = day(Date.now());
   const [from, since] = useState(day(Date.now() - 6 * DAY)),
     [to, until] = useState(today),
@@ -851,12 +933,10 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
     to <= today &&
     start(to) - start(from) < 366 * DAY;
   useEffect(() => {
-    if (isolated || !valid) return;
-    let live = true,
-      pending = false;
+    if (isolated || !valid || !active) return;
+    let live = true;
+    setWatchStatus("");
     async function load() {
-      if (pending) return;
-      pending = true;
       const version = ++serial.current;
       lock(true);
       try {
@@ -877,19 +957,15 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
       } catch (e) {
         if (live) notice("读取失败，" + String(e));
       } finally {
-        pending = false;
         if (live) lock(false);
       }
     }
-    void load();
-    const timer = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 60000);
+    const stop = subscribeUsage(load, false, setWatchStatus);
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
-  }, [from, to, revision, isolated, today, valid]);
+  }, [from, to, revision, isolated, today, valid, active, generation]);
   const all = useMemo(
     () => (snapshot ? merge(snapshot, cfg) : []),
     [snapshot, cfg],
@@ -979,9 +1055,10 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
             {busy
               ? "同步中…"
               : updated
-                ? stamp(updated).slice(-8) + " 更新 · 每分钟同步"
+                ? stamp(updated).slice(-8) + " 更新"
                 : ""}
           </small>
+          <small>{active && valid ? watchStatus : "监听已暂停"}</small>
           <button disabled={busy} onClick={() => refresh(revision + 1)}>
             <RefreshCw size={14} />
             刷新
@@ -1055,7 +1132,9 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
             ))}
           </select>
           {thread && (
-            <button onClick={() => focus("")}>{short(thread)} ×</button>
+            <button onClick={() => focus("")}>
+              <ThreadTime id={thread} created={snapshot?.threadCreatedAt} /> ×
+            </button>
           )}
         </div>
       )}
@@ -1110,12 +1189,12 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
             <Card
               title={tab === 2 ? "项目用量" : "会话用量"}
               aside={
-                <small>点击名称查看{tab === 2 ? "会话" : "请求记录"}</small>
+                <small>{tab === 2 ? "点击项目查看会话" : "点击创建时间查看请求记录"}</small>
               }
             >
               <Table
                 heads={[
-                  tab === 2 ? "项目" : "会话",
+                  tab === 2 ? "项目" : "会话创建时间",
                   tab === 2 ? "会话数" : "项目",
                   "轮次",
                   "请求",
@@ -1132,14 +1211,14 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
                   return [
                     <button
                       className="ua-link"
-                      title={k}
+                      title={tab === 2 ? k : undefined}
                       onClick={() => {
                         if (tab === 2) scope(k);
                         else focus(k);
                         show(tab + 1);
                       }}
                     >
-                      {tab === 2 ? k : short(k === "未关联" ? "" : k)}
+                      {tab === 2 ? k : <ThreadTime id={k} created={snapshot.threadCreatedAt} />}
                     </button>,
                     tab === 2 ? t.threads : name(v[0].project),
                     t.turns,
@@ -1154,7 +1233,7 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
               />
             </Card>
           )}
-          {tab === 4 && <Timeline rows={rows} />}
+          {tab === 4 && <Timeline created={snapshot.threadCreatedAt} rows={rows} />}
           {tab === 5 && (
             <>
               <Card
@@ -1215,7 +1294,7 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
                   })}
                 />
               </Card>
-              <Timeline rows={rows.filter((r) => r.retry || r.ok === false)} />
+              <Timeline created={snapshot.threadCreatedAt} rows={rows.filter((r) => r.retry || r.ok === false)} />
             </>
           )}
           {tab === 6 && <Report rows={rows} />}
@@ -1245,12 +1324,10 @@ export function UsageDashboard({ isolated }: { isolated: boolean }) {
 
 export function BudgetNotice({ open }: { open: () => void }) {
   const [alerts, set] = useState<string[]>([]);
+  const { generation } = useUsageActivity(true);
   useEffect(() => {
-    let live = true,
-      pending = false;
-    async function poll() {
-      if (!live || pending) return;
-      pending = true;
+    let live = true;
+    async function load() {
       try {
         const today = day(Date.now());
         const data = await api<Snapshot | null>("usage_budget", {
@@ -1262,17 +1339,14 @@ export function BudgetNotice({ open }: { open: () => void }) {
           set(warnings(merge(data, cfg), cfg, today));
         }
       } catch {
-      } finally {
-        pending = false;
       }
     }
-    void poll();
-    const timer = setInterval(poll, 60000);
+    const stop = subscribeUsage(load, true);
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
-  }, []);
+  }, [generation]);
   return alerts.length ? (
     <button
       className="ua-budget"
