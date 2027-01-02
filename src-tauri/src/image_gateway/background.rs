@@ -35,6 +35,7 @@ fn acquire(dir: &Path, name: &str) -> Result<Option<File>> {
 #[derive(Default)]
 pub(crate) struct Client {
     // Empty only during a handoff. Publish the lease after route installation.
+    restart_lock: tokio::sync::Mutex<()>,
     startup: std::sync::OnceLock<Result<File, String>>,
 }
 
@@ -61,6 +62,7 @@ impl Control {
 
 #[derive(Serialize, Deserialize)]
 pub(super) enum Request {
+    Restart { pid: u64 },
     Overview,
     Status { search: bool },
     Image(Config, Option<Vec<u8>>),
@@ -89,6 +91,73 @@ fn needed(dir: &Path) -> bool {
     dir.join(route::JOURNAL).exists()
         || Config::load(dir).is_ok_and(|s| s.enabled)
         || search::Settings::load(dir).is_ok_and(|s| s.enabled)
+}
+
+fn build_id() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let mut digest = Sha256::new();
+        std::env::current_exe()
+            .and_then(File::open)
+            .and_then(|mut file| std::io::copy(&mut file, &mut digest))
+            .map(|_| format!("{:x}", digest.finalize()))
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(not(windows))]
+async fn stop_legacy(_: &Path, _: u64) -> Result<()> {
+    anyhow::bail!("此版本需先完全退出 Codex 和 Codex Skin，再启动新版客户端")
+}
+
+#[cfg(windows)]
+async fn stop_legacy(dir: &Path, pid: u64) -> Result<()> {
+    let control: Control = serde_json::from_slice(&fs::read(dir.join(CONTROL))?)?;
+    ensure!(
+        control.config == config_path()? && control.compatible(),
+        "无法核实旧网关配置"
+    );
+    let mut cmd = tokio::process::Command::new("powershell.exe");
+    cmd.creation_flags(0x08000000).kill_on_drop(true)
+        .env("SKIN_GATEWAY_PID", pid.to_string())
+        .env("SKIN_GATEWAY_PORT", control.port.to_string())
+        .env("SKIN_GATEWAY_DIR", dir)
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+$ErrorActionPreference = 'Stop'
+$id = [int]$env:SKIN_GATEWAY_PID
+$p = Get-Process -Id $id
+$null = $p.Handle
+$worker = Get-CimInstance Win32_Process -Filter "ProcessId=$id"
+$pattern = '\s--gateway-worker\s+"?' + [regex]::Escape($env:SKIN_GATEWAY_DIR) + '"?\s*$'
+if ($worker.CommandLine -notmatch $pattern -or $p.HasExited) { exit 1 }
+$listener = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort ([int]$env:SKIN_GATEWAY_PORT) -State Listen
+if ($listener.OwningProcess -ne $id) { exit 1 }
+[Console]::WriteLine('ready')
+if ([Console]::ReadLine() -ne 'stop' -or $p.HasExited) { exit 1 }
+$p.Kill()
+"#]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = cmd.spawn()?;
+    timeout(Duration::from_secs(12), async {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        ensure!(
+            lines.next_line().await?.as_deref() == Some("ready"),
+            "旧网关进程核验失败，未执行重启"
+        );
+        let latest = call(dir, Request::Overview).await?;
+        ensure!(
+            latest["route"]["pid"] == pid
+                && latest["activity"]["inFlight"] == 0
+                && latest["state"] == "active",
+            "网关忙碌或状态已变化，请稍后重试"
+        );
+        child.stdin.take().unwrap().write_all(b"stop\r\n").await?;
+        ensure!(child.wait().await?.success(), "旧网关未能退出");
+        Ok(())
+    })
+    .await
+    .context("旧网关重启超时")?
 }
 
 fn launch(dir: &Path) -> Result<()> {
@@ -289,6 +358,59 @@ impl Client {
         .context("网关仍在交接，请在「网关配置」确认运行中后再启动 Codex")
     }
 
+    pub(super) async fn restart(&self, dir: &Path, pid: u64) -> Result<Value> {
+        let _guard = self.restart_lock.try_lock().context("网关正在重启")?;
+        ensure!(
+            matches!(self.startup.get(), Some(Ok(_))),
+            "网关尚未完成交接"
+        );
+        let old = call(dir, Request::Overview).await?;
+        ensure!(
+            old["state"] == "active" && old["route"]["pid"] == pid,
+            "网关状态已变化，请刷新后重试"
+        );
+        ensure!(
+            old["activity"]["inFlight"] == 0,
+            "仍有请求进行中，请稍后重试"
+        );
+        if old["worker"]["restart"] == true {
+            call(dir, Request::Restart { pid }).await?;
+        } else {
+            stop_legacy(dir, pid).await?;
+        }
+        timeout(Duration::from_secs(6), async {
+            loop {
+                if acquire(dir, OWNER)?.is_some() {
+                    break;
+                }
+                if let Ok(next) = call(dir, Request::Overview).await
+                    && next["route"]["pid"].as_u64().is_some_and(|id| id != pid)
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(80)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .context("等待旧网关退出超时")??;
+        resume(dir).await?;
+        let next = self.overview(dir).await?;
+        ensure!(
+            next["state"] == "active"
+                && next["route"]["pid"].as_u64().is_some_and(|id| id != pid)
+                && next["worker"]["current"] == true
+                && (!old["imageEnabled"].as_bool().unwrap_or(false) || next["image"].is_object())
+                && (!old["searchEnabled"].as_bool().unwrap_or(false) || next["search"].is_object()),
+            "新网关未通过运行检查，请检查扩展设置"
+        );
+        ensure!(
+            next["route"]["local"] == old["route"]["local"],
+            "网关地址已变更，请重新启动 Codex"
+        );
+        Ok(next)
+    }
+
     // Reading the overview must never launch a worker or install a route.
     pub(super) async fn overview(&self, dir: &Path) -> Result<Value> {
         match self.startup.get() {
@@ -311,6 +433,12 @@ impl Client {
                 if let Ok(Ok(value)) =
                     timeout(Duration::from_secs(3), call(dir, Request::Overview)).await
                 {
+                    let mut value = value;
+                    let current = value["worker"]["build"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && id == build_id());
+                    value["worker"]["current"] = json!(current);
+                    value["worker"]["clientVersion"] = json!(env!("CARGO_PKG_VERSION"));
                     return Ok(value);
                 }
             }
@@ -349,6 +477,7 @@ impl Client {
             return Ok(view);
         };
         if enabled {
+            let _guard = self.restart_lock.try_lock().context("网关正在重启")?;
             let error = match startup {
                 Err(e) => e.clone(),
                 Ok(_) => match call(dir, Request::Status { search }).await {
@@ -368,6 +497,7 @@ impl Client {
             Some(Err(e)) => anyhow::bail!("{e}"),
             Some(Ok(_)) => {}
         }
+        let _guard = self.restart_lock.try_lock().context("网关正在重启")?;
         call(dir, request).await
     }
 }
@@ -382,7 +512,31 @@ fn status(dir: &Path, gateway: &Gateway, search: bool) -> Result<Value> {
 
 fn dispatch(dir: &Path, g: &mut Gateway, request: Request) -> Result<Value> {
     if matches!(request, Request::Overview) {
-        return overview::snapshot(dir, Some(g));
+        let started = worker_started();
+        let mut value = overview::snapshot(dir, Some(g))?;
+        value["worker"] = json!({"restart":true,"version":env!("CARGO_PKG_VERSION"),
+            "build":build_id(),"started":started});
+        return Ok(value);
+    }
+    if let Request::Restart { pid } = &request {
+        ensure!(*pid == u64::from(std::process::id()), "网关进程已变更");
+        let running = g.running.as_ref().context("网关未运行")?;
+        let mut services = running.target.lock().unwrap();
+        ensure!(
+            running.monitor.lock().unwrap().in_flight == 0
+                && services
+                    .image
+                    .as_ref()
+                    .is_none_or(|s| Arc::strong_count(s) == 1)
+                && services
+                    .search
+                    .as_ref()
+                    .is_none_or(|s| Arc::strong_count(s) == 1),
+            "仍有请求进行中，请稍后重试"
+        );
+        *services = Services::default();
+        g.restarting = true;
+        return Ok(json!(true));
     }
     if let Request::Status { search } = &request {
         return status(dir, g, *search);
@@ -392,7 +546,7 @@ fn dispatch(dir: &Path, g: &mut Gateway, request: Request) -> Result<Value> {
     let previous = g.services();
     let mut next = previous.clone();
     let search = match request {
-        Request::Status { .. } | Request::Overview => unreachable!(),
+        Request::Restart { .. } | Request::Status { .. } | Request::Overview => unreachable!(),
         Request::Image(cfg, replacement) => {
             let old: Config = storage::service(&tx, IMAGE)?;
             if let Some(bytes) = replacement {
@@ -454,7 +608,18 @@ async fn handle(dir: &Path, g: &mut Gateway, nonce: &str, mut socket: TcpStream)
     send(&mut socket, &reply).await
 }
 
+fn worker_started() -> u64 {
+    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *START.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    })
+}
+
 pub fn worker() -> Result<()> {
+    worker_started();
     let dir = std::env::args_os()
         .nth(2)
         .map(PathBuf::from)
@@ -554,6 +719,10 @@ async fn serve(dir: &Path, gateway: &mut Gateway, listener: TcpListener, nonce: 
             incoming = listener.accept() => {
                 if let Ok((socket, _)) = incoming {
                     let _ = timeout(Duration::from_secs(4), handle(dir, gateway, nonce, socket)).await;
+                    if gateway.restarting {
+                        // Keep the recovery journal and preferred endpoint for the next worker.
+                        return;
+                    }
                 } else {
                     sleep(Duration::from_millis(250)).await;
                 }
@@ -861,6 +1030,7 @@ mod lifecycle {
                 config: config_path()?,
             };
             let mut gateway = Gateway::default();
+            gateway.stop(&dir)?;
             gateway.bind(
                 &dir,
                 Services {
@@ -913,16 +1083,20 @@ mod lifecycle {
             }),
         );
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let mut child = tokio::process::Command::new(std::env::current_exe()?)
-            .args([
-                "--exact",
-                "image_gateway::background::lifecycle::worker_fixture",
-            ])
-            .env("SKIN_WORKER_FIXTURE", dir)
-            .env("CODEX_HOME", dir)
-            .env("NO_PROXY", "localhost,127.0.0.1")
-            .kill_on_drop(true)
-            .spawn()?;
+        let exe = std::env::current_exe()?;
+        let spawn_worker = || {
+            tokio::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "image_gateway::background::lifecycle::worker_fixture",
+                ])
+                .env("SKIN_WORKER_FIXTURE", dir)
+                .env("CODEX_HOME", dir)
+                .env("NO_PROXY", "localhost,127.0.0.1")
+                .kill_on_drop(true)
+                .spawn()
+        };
+        let mut child = spawn_worker()?;
         let wait_for = |path: PathBuf| async move {
             timeout(Duration::from_secs(6), async {
                 while !path.exists() {
@@ -946,6 +1120,18 @@ mod lifecycle {
         };
         let request = tokio::spawn(chat());
         timeout(Duration::from_secs(5), started.notified()).await?;
+        let control: Control = serde_json::from_slice(&fs::read(dir.join(CONTROL))?)?;
+        let mut busy = TcpStream::connect(("127.0.0.1", control.port)).await?;
+        send(&mut busy, &control.nonce).await?;
+        assert!(receive::<bool>(&mut busy).await?);
+        let attempt = exchange(
+            &mut busy,
+            Request::Restart {
+                pid: child.id().unwrap().into(),
+            },
+        )
+        .await;
+        assert!(attempt.unwrap_err().to_string().contains("进行中"));
         drop(ui);
         sleep(Duration::from_millis(400)).await;
         finish.notify_one();
@@ -965,10 +1151,36 @@ mod lifecycle {
         send(&mut socket, &Request::Overview).await?;
         let summary = receive::<Reply>(&mut socket).await?.unwrap();
         assert_eq!(summary["state"], "active");
+        assert_eq!(summary["worker"]["restart"], true);
+        assert_eq!(summary["worker"]["build"], build_id());
         assert_eq!(summary["activity"]["requests"], 1);
         assert_eq!(summary["activity"]["last"]["status"], 200);
         assert_eq!(summary["timeouts"]["first"], 90);
         assert!(!summary.to_string().contains(route.local_token().unwrap()));
+        assert_eq!(fs::read_to_string(&config)?, active);
+        let mut socket = TcpStream::connect(("127.0.0.1", info.port)).await?;
+        send(&mut socket, &info.nonce).await?;
+        assert!(receive::<bool>(&mut socket).await?);
+        let first_pid = child.id().unwrap();
+        assert_eq!(
+            exchange(
+                &mut socket,
+                Request::Restart {
+                    pid: first_pid.into()
+                }
+            )
+            .await?,
+            true
+        );
+        assert!(
+            timeout(Duration::from_secs(5), child.wait())
+                .await??
+                .success()
+        );
+        fs::remove_file(dir.join(CONTROL))?;
+        let mut child = spawn_worker()?;
+        wait_for(dir.join(CONTROL)).await?;
+        assert_ne!(child.id(), Some(first_pid));
         assert_eq!(fs::read_to_string(&config)?, active);
         fs::remove_file(dir.join("desktop"))?;
         sleep(Duration::from_millis(350)).await;

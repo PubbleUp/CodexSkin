@@ -9,6 +9,7 @@ import {
   Monitor,
   Network,
   RefreshCw,
+  RotateCw,
   Server,
 } from "lucide-react";
 import "./gateway.css";
@@ -23,6 +24,7 @@ type RequestInfo = {
   reason: string;
 };
 type Snapshot = {
+  worker?: { version?: string; current: boolean; clientVersion: string; started?: number; restart?: boolean };
   state: "active" | "legacy" | "handoff" | "off" | "drift" | "failed" | "unavailable";
   configured: {
     provider: string;
@@ -132,6 +134,12 @@ function Overview({ data, openSettings }: { data: Snapshot; openSettings: () => 
             扩展设置 <ArrowRight />
           </button>
         </div>
+        {state === "active" && data.worker && !data.worker.current && (
+          <small className="gw-notice">
+            {data.worker.version ? "网关与客户端的构建不同。" : "旧网关未报告版本，可能不支持实时刷新。"}
+            建议空闲时重启网关，切换到当前客户端 v{data.worker.clientVersion}。
+          </small>
+        )}
         {notice && <small className="gw-notice">{notice}</small>}
         {route && (
           <div className="gw-flow">
@@ -189,6 +197,10 @@ function Overview({ data, openSettings }: { data: Snapshot; openSettings: () => 
             ...(route
               ? ([
                   ...(route.pid ? [["网关进程", "PID " + route.pid]] : []),
+                  ...(data.worker ? [["网关版本", data.worker.version
+                    ? "v" + data.worker.version + (data.worker.current ? " · 与客户端一致" : " · 构建不同")
+                    : "未报告"]] : []),
+                  ...(data.worker?.started ? [["启动时间", new Date(data.worker.started * 1000).toLocaleString("zh-CN", { hour12: false })]] : []),
                   ["本机认证", route.localAuth ? "请求头  " + masked : "专用路径  " + masked],
                 ] as [string, string][])
               : []),
@@ -302,7 +314,7 @@ function Overview({ data, openSettings }: { data: Snapshot; openSettings: () => 
           )}
         </section>
       )}
-      <small>只读视图 · 密钥和非标准路径已隐藏。{activity && "各阶段耗时均从请求开始计算。"}</small>
+      <small>密钥和非标准路径已隐藏。{activity && "各阶段耗时均从请求开始计算。"}</small>
     </>
   );
 }
@@ -318,24 +330,53 @@ export function GatewayOverview({
   const [updated, setUpdated] = useState<Date>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [confirmPid, confirm] = useState<number>();
+  const [restarting, setRestarting] = useState(false);
+  const [message, setMessage] = useState("");
+  const restartingRef = useRef(false);
+  const pid = snapshot?.route?.pid;
+  const active = !isolated && snapshot?.state === "active" && !!pid;
+  const inFlight = snapshot?.activity?.inFlight;
+  const blocked = busy || restarting || inFlight !== 0;
+  async function restart() {
+    if (!active || blocked || restartingRef.current || pid !== confirmPid) return;
+    restartingRef.current = true;
+    setRestarting(true);
+    confirm(undefined);
+    setMessage("");
+    try {
+      const next = await invoke<Snapshot>("api", { action: "gateway_restart", data: { pid } });
+      setSnapshot(next);
+      setUpdated(new Date());
+      setMessage("网关已重启，路由已验证。新进程 PID " + next.route?.pid);
+    } catch (error) {
+      setMessage("重启未完成 · " + String(error));
+      restartingRef.current = false;
+      refresh.current();
+    } finally {
+      restartingRef.current = false;
+      setRestarting(false);
+    }
+  }
   const refresh = useRef<() => void>(() => {});
   useEffect(() => {
     if (isolated) return;
     let disposed = false;
     let pending = false;
     async function load(manual = true) {
-      if (pending || disposed) return;
+      if (pending || disposed || restartingRef.current) return;
       pending = true;
       if (manual) setBusy(true);
       try {
         const result = await invoke<Snapshot>("api", { action: "gateway_overview", data: {} });
-        if (!disposed) {
+        if (!disposed && !restartingRef.current) {
+          confirm((id) => id === result.route?.pid && result.activity?.inFlight === 0 && result.state === "active" ? id : undefined);
           setSnapshot(result);
           setUpdated(new Date());
           setFailed(false);
         }
       } catch {
-        if (!disposed) {
+        if (!disposed && !restartingRef.current) {
           setSnapshot(undefined);
           setUpdated(undefined);
           setFailed(true);
@@ -361,12 +402,33 @@ export function GatewayOverview({
         <h1>网关配置</h1>
         <div className="actions">
           {updated && <small>{time(updated)} 更新 · 每 5 秒刷新</small>}
-          <button onClick={() => refresh.current()} disabled={isolated || busy}>
+          {active && (
+            <button disabled={blocked || !!confirmPid} onClick={() => { setMessage(""); confirm(pid); }}>
+              <RotateCw />{restarting ? "正在重启…" : "重启网关"}
+            </button>
+          )}
+          <button onClick={() => refresh.current()} disabled={isolated || busy || restarting}>
             <RefreshCw />
             刷新
           </button>
         </div>
       </header>
+      {active && !restarting && inFlight !== 0 && (
+        <small role="status">{inFlight == null ? "无法确认请求状态，暂不可重启。" : "有 " + inFlight + " 个对话请求进行中，结束后可重启。"}</small>
+      )}
+      {active && confirmPid === pid && (
+        <section className="gw-card" aria-label="确认重启网关">
+          <div className="gw-top">
+            <h3>重启网关？</h3>
+            <button onClick={() => confirm(undefined)}>取消</button>
+            <button disabled={blocked} onClick={restart}>确认重启</button>
+          </div>
+          <small>将保留配置并使用当前客户端启动网关，期间连接会短暂中断。
+            {!snapshot?.worker?.restart && "旧网关需要强制退出，请先确认生图、搜索等任务已结束。"}
+          </small>
+        </section>
+      )}
+      {message && <small role="status">{message}</small>}
       {snapshot ? (
         <Overview data={snapshot} openSettings={openSettings} />
       ) : (

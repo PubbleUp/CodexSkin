@@ -399,11 +399,11 @@ async fn handle(app: &AppHandle, state: &Store, action: &str, v: Value) -> anyho
     };
     let pref = state.prefs.lock().unwrap().clone();
     let result = match action {
-        "gateway_overview" | "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
+        "gateway_restart" | "gateway_overview" | "search_status" | "search_save" | "search_disable" | "search_clear" | "search_test" |
         "image_status" | "image_save" | "image_disable" | "image_clear" | "image_models" | "image_test" =>
         {
             let result = image_gateway::action(state, action, v).await;
-            if matches!(action, "image_save" | "image_disable" | "image_clear" | "search_save" | "search_disable" | "search_clear") {
+            if matches!(action, "gateway_restart" | "image_save" | "image_disable" | "image_clear" | "search_save" | "search_disable" | "search_clear") {
                 let _ = app.emit_to("main", "usage-gateway-changed", ());
             }
             return result;
